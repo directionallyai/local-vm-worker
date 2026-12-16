@@ -20,6 +20,7 @@ Environment:
   LVX_MEMORY_MIB guest memory (default 512)    LVX_HARTS  guest CPUs (default 2)
   LVX_EGRESS     open (default: any host, any port) | none (only the metadata service)
   LVX_CONSOLE    a file to append guest consoles to (default: none)
+  LVX_TRACE      a JSONL file: every JSON-RPC message in and out, plus guest lifecycle events (default: none)
 """
 import http.server
 import json
@@ -56,6 +57,20 @@ COMMON = ("Linux 6.18 on riscv64 under RVVM (emulated, slow: expect seconds, not
 
 def log(*parts):
     print("[lvx]", *parts, file=sys.stderr, flush=True)
+    trace("log", {"text": " ".join(str(p) for p in parts)})
+
+
+_trace_lock = threading.Lock()
+
+
+def trace(direction, message):
+    """Append one event to LVX_TRACE: {"t": unix time, "dir": "in"|"out"|"log"|"guest", "msg": ...}."""
+    path = os.environ.get("LVX_TRACE", "").strip()
+    if not path:
+        return
+    line = json.dumps({"t": round(time.time(), 4), "dir": direction, "msg": message}, separators=(",", ":"))
+    with _trace_lock, open(path, "a") as handle:
+        handle.write(line + "\n")
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -242,6 +257,8 @@ class Guest:
             raise
         self.boot_seconds = round(time.monotonic() - started, 2)
         log(f"{machine} guest {self.metadata.instance_id} up in {self.boot_seconds}s")
+        trace("guest", {"event": "boot", "machine": machine, "instance_id": self.metadata.instance_id,
+                        "boot_seconds": self.boot_seconds})
 
     @property
     def alive(self):
@@ -293,6 +310,7 @@ class Guest:
         return result
 
     def close(self):
+        trace("guest", {"event": "shutdown", "machine": self.machine, "instance_id": self.metadata.instance_id})
         self.mux.close(2)
 
 
@@ -436,6 +454,7 @@ _write_lock = threading.Lock()
 
 
 def send(message):
+    trace("out", message)
     with _write_lock:
         sys.stdout.write(json.dumps(message, separators=(",", ":")) + "\n")
         sys.stdout.flush()
@@ -492,6 +511,7 @@ def main():
             except ValueError:
                 send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
                 continue
+            trace("in", message)
             if isinstance(message, dict):
                 handle(message)
     finally:
