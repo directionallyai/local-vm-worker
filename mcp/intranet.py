@@ -11,6 +11,7 @@ by the lvx server process itself; it never listens on a host port.
   GET /pricing/rules         text: how Fernhollow prices an order (volume tiers, customer discounts, VAT)
 """
 import json
+import os
 import random
 import urllib.parse
 
@@ -49,12 +50,15 @@ RULES = """Fernhollow Supply - order pricing rules (internal, rev. 2026-10)
 MONTHS = ["2026-08", "2026-09", "2026-10", "2026-11"]
 
 
+SCALE = int(os.environ.get("LVX_ORDER_SCALE", "0") or 0)  # >0: about this many orders per month (volume experiments)
+
+
 def _orders():
     rng = random.Random(20261216)
     orders, n = [], 5000
     for month in MONTHS:
         for customer in CUSTOMERS:
-            for _ in range(rng.choice([0, 1, 1, 2])):
+            for _ in range(rng.choice([0, 1, 1, 2]) if not SCALE else max(1, round(SCALE / len(CUSTOMERS) * rng.uniform(0.6, 1.4)))):
                 n += 1
                 lines = [{"sku": p["sku"], "quantity": rng.choice([10, 25, 40, 60, 120, 250, 520])}
                          for p in rng.sample(PRODUCTS, rng.randint(1, 3))]

@@ -37,6 +37,22 @@ run a vendor installer (want: scratch). With the current instructions: 21/21 ove
 correct. Earlier pitches failed in instructive ways: describing lvx as an extension of the user's environment lost
 the isolation niche (installers ran on the host); describing it only as isolated Linux got no use for work tasks.
 
+## Exocortex experiments (Dec 16, 2026)
+
+Fresh agents in a row on one work machine, no instruction to build or keep anything (`/tmp/sbx-eval/chain.sh`):
+
+| Condition | Tools kept spontaneously |
+|---|---|
+| quotes or 7-order monthly reports, with or without ownership pitch / inventory footer / one-line history | 0 of 27 sessions (model does the maths in its head) |
+| ~390-order monthly reports, no history | 0 of 8: every session writes an awk program, none keeps it |
+| ~390-order monthly reports, `LVX_HISTORY=files` (earlier sessions' commands kept verbatim in /work/history) | 4 of 4 chains: session 2 turns session 1's program into /work/bin/revenue-report, sessions 3-4 use it |
+
+Open: later agents re-verify inherited tools from scratch, so cost per session has not dropped yet.
+
+Switches: `LVX_HISTORY=files|1`, `LVX_ORDER_SCALE=N` (intranet volume), `LVX_ALWAYS_LOAD=1` (tools carry
+`_meta: {"anthropic/alwaysLoad": true}`, so Claude Code puts their full schemas in the prompt instead of deferring
+them behind ToolSearch), `LVX_PITCH=descriptive|ownership`, `LVX_FOOTER=1`, `LVX_RESULT=text`.
+
 ## Instance metadata (IMDS-style)
 
 Each guest sees a metadata service at `http://169.254.169.254/` (the usual IMDS/MMDS address; also the names `metadata`, `metadata.lvx`).

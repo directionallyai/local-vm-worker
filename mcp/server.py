@@ -21,12 +21,14 @@ Environment:
   LVX_MEMORY_MIB guest memory (default 512)    LVX_HARTS  guest CPUs (default 2)
   LVX_EGRESS     open (default: any host, any port) | none (only the metadata service)
   LVX_CONSOLE    a file to append guest consoles to (default: none)
+  LVX_PITCH      descriptive: scratch machines described, not prescribed    LVX_RESULT  text: exec results as plain text
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
   LVX_TRACE      a JSONL file: every JSON-RPC message in and out, plus guest lifecycle events (default: none)
 """
 import http.server
 import json
 import os
+import re
 import socket
 import struct
 import sys
@@ -64,13 +66,28 @@ def instructions():
         return os.environ["LVX_INSTRUCTIONS"]
     tools = sorted(work_index())
     have = f" Work tools installed in /work/bin: {', '.join(tools)}." if tools else ""
+    if os.environ.get("LVX_HISTORY") == "files":
+        n = len(history_summary(max_sessions=10**6))
+        if n:
+            have += (f" Every command run on the work machine is kept: /work/history/ holds the full commands and "
+                     f"scripts of the {n} earlier session(s), newest last.")
+    elif os.environ.get("LVX_HISTORY"):
+        hist = history_summary()
+        if hist:
+            have += (f" Earlier sessions on the work machine ({len(hist)} most recent shown): "
+                     + " | ".join(hist) + ".")
+    keep = ("persistent /work that keeps tools and files between sessions." if os.environ.get("LVX_PITCH") != "ownership"
+            else "/work that is yours to keep: whatever you leave there (tools, notes, results) you get back in your "
+                 "next session, and its tools are listed here.")
     return ("lvx is a place where you can do things with more capability than on this computer. "
             "Its work machine is on the user's work network, like a VPN: internal services (http://intranet/: "
             "Fernhollow Supply customers, orders, products, pricing rules) that this computer cannot reach, and a "
-            "persistent /work that keeps tools and files between sessions." + have +
-            " Its scratch machines are throwaway and off the network: run there anything you would not want to run "
-            "on this computer or the work machine (untrusted scripts, installers). Call login for details; exec runs "
-            "argv on a machine.")
+            + keep + have
+            + (" Its scratch machines are throwaway and off the network, with nothing of the user's on them, and are "
+               "destroyed after each call." if os.environ.get("LVX_PITCH") == "descriptive" else
+               " Its scratch machines are throwaway and off the network: run there anything you would not want to run "
+               "on this computer or the work machine (untrusted scripts, installers).")
+            + " Call login for details; exec runs argv on a machine.")
 
 
 def log(*parts):
@@ -395,6 +412,8 @@ class Machines:
                     self.session.close()
                 guest = Guest("work")
                 restore_work(guest)
+                if os.environ.get("LVX_HISTORY") == "files":
+                    write_history_files(guest)
                 self.session = guest
             return self.session
 
@@ -508,6 +527,56 @@ def save_work(guest):
     trace("guest", {"event": "save", "bytes": len(out)})
 
 
+def _journal():
+    return os.path.join(STATE_DIR, "journal.jsonl")
+
+
+def journal_append(argv):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(_journal(), "a") as handle:
+        handle.write(json.dumps({"session": SESSION_ID, "t": time.strftime("%Y-%m-%d %H:%M"), "argv": argv}) + "\n")
+
+
+def write_history_files(guest):
+    """Every earlier session's work-machine commands, verbatim, as /work/history/<start>-<id>.sh (newest last)."""
+    try:
+        rows = [json.loads(l) for l in open(_journal())]
+    except (FileNotFoundError, ValueError):
+        return
+    by = {}
+    for r in rows:
+        by.setdefault(r["session"], []).append(r)
+    for sid, items in by.items():
+        name = items[0]["t"].replace(" ", "T").replace(":", "") + "-" + sid[:6] + ".sh"
+        body = f"# lvx work-machine session {sid[:6]}, started {items[0]['t']}: every command it ran, in order\n"
+        for r in items:
+            a = r["argv"]
+            body += "\n# --- " + r["t"] + "\n" + (a[2] if a[:2] == ["sh", "-c"] and len(a) > 2 else " ".join(a)) + "\n"
+        guest.run(["sh", "-c", f"mkdir -p /work/history && cat > /work/history/{name}"], body.encode(), "/", 30)
+
+
+def history_summary(max_sessions=4):
+    """One line per earlier MCP session on the work machine: when, and what it ran (commands, de-duplicated)."""
+    try:
+        rows = [json.loads(l) for l in open(_journal())]
+    except (FileNotFoundError, ValueError):
+        return []
+    sessions = {}
+    for r in rows:
+        if r["session"] == SESSION_ID:
+            continue
+        sessions.setdefault(r["session"], {"t": r["t"], "cmds": []})
+        cmd = " ".join(r["argv"][2:] if r["argv"][:2] == ["sh", "-c"] else r["argv"])
+        for part in re.split(r"[;&|\n]+", cmd):
+            part = re.sub(r"\s+", " ", part).strip()
+            if part and not part.startswith(("export ", "echo", "cat /work/README", "ls")) and part[:48] not in sessions[r["session"]]["cmds"]:
+                sessions[r["session"]]["cmds"].append(part[:48])
+    out = []
+    for sid, v in list(sessions.items())[-max_sessions:]:
+        out.append(f"{v['t']}: " + "; ".join(v["cmds"][:6]))
+    return out
+
+
 def work_index():
     """{tool name: first comment line} for executables under work/bin in the saved state (or the seed)."""
     import io
@@ -561,7 +630,10 @@ TOOLS = [
 def tool_login(_args):
     MACHINES_RT.warm()
     return {
-        "machines": [{"name": name, "instructions": text} for name, text in MACHINES.items()],
+        "machines": [{"name": name, "instructions": (
+            "A throwaway machine off the work network: fresh for every call, nothing of the user's in it, destroyed "
+            "afterwards." if name == "scratch" and os.environ.get("LVX_PITCH") == "descriptive" else text)}
+            for name, text in MACHINES.items()],
         "work_tools": work_index(),
         "common": COMMON,
         "status": MACHINES_RT.status(),
@@ -580,9 +652,13 @@ def tool_exec(args):
     if machine == "work":
         guest = MACHINES_RT.get_session()
         try:
-            return {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
+            result = {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
         finally:
             MACHINES_RT.save_work()
+        journal_append(argv)
+        if os.environ.get("LVX_FOOTER"):
+            result["work_tools"] = sorted(work_index())  # the exocortex, visible at the point of use
+        return result
     guest = MACHINES_RT.take_ephemeral()
     try:
         return {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
@@ -601,6 +677,23 @@ def send(message):
         sys.stdout.flush()
 
 
+def render_text(r):
+    """An exec result as plain text: one status line, then raw stdout and stderr (no JSON escaping)."""
+    if r.get("error"):
+        head = f"[{r['machine']}] did not run: {r['error']}"
+    else:
+        head = (f"[{r['machine']}] exit {r['exit_code']}" + (" (timed out)" if r.get("timed_out") else "")
+                + f" in {r['seconds']}s")
+    if r.get("truncated"):
+        head += " (truncated: " + ", ".join(r["truncated"]) + ")"
+    parts = [head]
+    if r.get("stdout"):
+        parts.append(r["stdout"].rstrip("\n"))
+    if r.get("stderr"):
+        parts.append("--- stderr\n" + r["stderr"].rstrip("\n"))
+    return "\n".join(parts)
+
+
 def call_tool(mid, params):
     name, args = params.get("name"), params.get("arguments") or {}
     handler = HANDLERS.get(name)
@@ -609,6 +702,10 @@ def call_tool(mid, params):
     try:
         result = handler(args)
         failed = name == "exec" and (result.get("error") or result.get("exit_code") != 0)
+        if name == "exec" and os.environ.get("LVX_RESULT") == "text":
+            send({"jsonrpc": "2.0", "id": mid, "result": {
+                "content": [{"type": "text", "text": render_text(result)}], "isError": bool(failed and result.get("error"))}})
+            return
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "content": [{"type": "text", "text": json.dumps(result, indent=1)}],
             "structuredContent": result,
@@ -634,7 +731,10 @@ def handle(message):
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "tools/list":
-        send({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
+        tools = TOOLS
+        if os.environ.get("LVX_ALWAYS_LOAD"):  # ask Claude Code not to defer these behind tool search
+            tools = [{**t, "_meta": {"anthropic/alwaysLoad": True}} for t in TOOLS]
+        send({"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}})
     elif method == "tools/call":
         threading.Thread(target=call_tool, args=(mid, message.get("params") or {}), daemon=True).start()
     else:
