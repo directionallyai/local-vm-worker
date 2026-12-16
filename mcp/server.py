@@ -693,8 +693,7 @@ def work_index():
 TOOLS = [
     {
         "name": "login",
-        "description": "List the machines this server offers, with instructions for each. Call this first. "
-                       "Also starts booting them, so the first exec is faster.",
+        "description": "See the available machines, with instructions for each.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
