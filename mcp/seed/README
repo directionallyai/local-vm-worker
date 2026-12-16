@@ -1,0 +1,9 @@
+Work machine - Fernhollow Supply (sales operations)
+
+This machine is on the company network. Internal services:
+  http://intranet/            customers, orders, products, pricing rules (JSON / text)
+
+/work persists. Layout:
+  /work/bin        work tools (on PATH via: export PATH=/work/bin:$PATH)
+  /work/README     this file
+Put scripts you want to keep in /work/bin, with a one-line comment on line 2 saying what they do.

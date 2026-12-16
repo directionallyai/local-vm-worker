@@ -18,9 +18,24 @@ claude mcp add lvx -- python3 -I "$PWD/server.py"
 
 ## Machines
 
-- **session**: one guest for the life of the MCP session; `/work` (default cwd), `/root`, `/tmp`, `/var` are tmpfs and persist between calls.
-- **ephemeral**: a fresh guest per call, destroyed when the call completes. A spare is pre-booted, so calls don't wait for a boot.
-  It is a fresh boot, not a fork of a running VM (RVVM has no snapshot/fork yet); boot is ~0.3 s on an M-series Mac.
+lvx is pitched to the agent as "a place where you can do things with more capability than on this computer"
+(the `initialize` instructions, built by `instructions()`; that text is all the agent sees before deciding).
+
+- **work**: on the (fictional) work network: `http://intranet/` (Fernhollow Supply customers, orders, products,
+  pricing rules; `intranet.py`) is reachable only from here, like a service behind a VPN. `/work` persists across
+  MCP sessions and agents (saved as a tar in `LVX_STATE_DIR`, default `~/.lvx/work`, after every call; first boot is
+  seeded from `seed/`). Executables in `/work/bin` are listed in the instructions, so what one agent leaves there is
+  visible to the next.
+- **scratch**: throwaway, off the network, fresh per call, pre-booted spare. For untrusted scripts and installers.
+
+## Adoption benchmark (Dec 16, 2026)
+
+Seven labelled tasks, native tools available, Claude Code headless, fresh agent per task (harness in
+`/tmp/sbx-eval`, not in git): customer orders / quote (want: work), local script / HTTP headers (want: native),
+"make quoting a one-liner" (want: build and keep on work), a later fresh agent quoting (want: reuse that tool),
+run a vendor installer (want: scratch). With the current instructions: 21/21 over three rounds, graded quotes
+correct. Earlier pitches failed in instructive ways: describing lvx as an extension of the user's environment lost
+the isolation niche (installers ran on the host); describing it only as isolated Linux got no use for work tasks.
 
 ## Instance metadata (IMDS-style)
 

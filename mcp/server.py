@@ -21,6 +21,7 @@ Environment:
   LVX_MEMORY_MIB guest memory (default 512)    LVX_HARTS  guest CPUs (default 2)
   LVX_EGRESS     open (default: any host, any port) | none (only the metadata service)
   LVX_CONSOLE    a file to append guest consoles to (default: none)
+  LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
   LVX_TRACE      a JSONL file: every JSON-RPC message in and out, plus guest lifecycle events (default: none)
 """
 import http.server
@@ -34,6 +35,7 @@ import time
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import intranet  # noqa: E402
 import netmux  # noqa: E402
 
 SERVER_NAME, SERVER_VERSION = "lvx", "0.1.0"
@@ -46,14 +48,29 @@ DEFAULT_TIMEOUT = 120
 SESSION_ID = uuid.uuid4().hex
 
 MACHINES = {
-    "session": ("A guest that stays up for this whole MCP session. State persists between exec calls: /work (the "
-                "default cwd), /root, /tmp and /var are writable tmpfs; / is read-only. Use it for multi-step work."),
-    "ephemeral": ("A fresh guest for each exec call, destroyed when the call completes. Nothing persists between "
-                  "calls. Use it for one-off or untrusted commands; chain steps with argv [\"sh\", \"-c\", \"...\"]."),
+    "work": ("The user's work machine, on the work network. Reaches internal services (http://intranet/) that this "
+             "computer cannot. /work is persistent across sessions and agents: the user's work files and tools live "
+             "there (see /work/README), and anything you leave there is there next time."),
+    "scratch": ("A throwaway machine off the work network: fresh for every call, nothing of the user's in it, "
+                "destroyed afterwards. For running things you would not want to run on the user's computer or work machine."),
 }
-COMMON = ("Linux 6.18 on riscv64 under RVVM (emulated, slow: expect seconds, not milliseconds). Userland is busybox "
-          "only (sh, wget, vi, tar, ...); there is no package manager, Python or compiler. argv is executed directly, "
-          "with no shell unless you ask for one.")
+COMMON = ("Both are riscv64 Linux with a busybox userland (sh, wget, sed, awk, tar, ...; no package manager, Python "
+          "or compiler). argv is executed directly, with no shell unless you ask for one.")
+
+
+def instructions():
+    """What the client is told before it decides anything: what lies on the other side, concretely."""
+    if os.environ.get("LVX_INSTRUCTIONS"):
+        return os.environ["LVX_INSTRUCTIONS"]
+    tools = sorted(work_index())
+    have = f" Work tools installed in /work/bin: {', '.join(tools)}." if tools else ""
+    return ("lvx is a place where you can do things with more capability than on this computer. "
+            "Its work machine is on the user's work network, like a VPN: internal services (http://intranet/: "
+            "Fernhollow Supply customers, orders, products, pricing rules) that this computer cannot reach, and a "
+            "persistent /work that keeps tools and files between sessions." + have +
+            " Its scratch machines are throwaway and off the network: run there anything you would not want to run "
+            "on this computer or the work machine (untrusted scripts, installers). Call login for details; exec runs "
+            "argv on a machine.")
 
 
 def log(*parts):
@@ -95,7 +112,7 @@ class Metadata:
             "launch-time": self.launched,
             "mcp-session-id": SESSION_ID,
             "egress": CONFIG["egress"],
-            "lifecycle": "session" if self.machine == "session" else "ephemeral",
+            "lifecycle": "persistent" if self.machine == "work" else "ephemeral",
         }
 
     def handler(self):
@@ -169,10 +186,41 @@ class Metadata:
                 pass
 
 
+def serve_intranet(conn):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version, protocol_version = "fernhollow-intranet", "HTTP/1.0"
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            code, ctype, body = intranet.respond(self.path)
+            data = body.encode()
+            trace("guest", {"event": "intranet", "path": self.path, "status": code})
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    class _Server:
+        server_name, server_port = intranet.INTRANET_IP, 80
+    try:
+        Handler(conn, (intranet.INTRANET_IP, 0), _Server())
+    except OSError:
+        pass
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
 class GuestPolicy(netmux.EgressPolicy):
     """The egress policy, plus the metadata service: its address and names never leave this process."""
 
-    def __init__(self, metadata, egress):
+    def __init__(self, metadata, egress, intranet=False):
+        self.intranet = intranet
         if egress == "open":
             super().__init__(allow={netmux.ANY: {netmux.ANY}}, allow_private=True)
         else:
@@ -183,9 +231,19 @@ class GuestPolicy(netmux.EgressPolicy):
         question = netmux.parse_dns_question(packet)
         if question and question[2] in IMDS_NAMES:
             return netmux.dns_reply(packet, question, 0, [IMDS_IP] if question[3] == 1 else [])
+        if question and question[2] in intranet.INTRANET_NAMES:
+            if not self.intranet:
+                return netmux.dns_reply(packet, question, 3)
+            return netmux.dns_reply(packet, question, 0, [intranet.INTRANET_IP] if question[3] == 1 else [])
         return super().dns(packet)
 
     def connect(self, ip, port):
+        if ip == intranet.INTRANET_IP:
+            if not self.intranet or port != 80:
+                return None
+            ours, theirs = socket.socketpair()
+            threading.Thread(target=serve_intranet, args=(ours,), daemon=True).start()
+            return theirs
         if ip == IMDS_IP:
             if port != IMDS_PORT:
                 return None
@@ -244,7 +302,7 @@ class Guest:
         argv = [files[0], files[1], "-k", files[2], "-i", files[3], "-m", f"{CONFIG['memory_mib']}M", "-ro",
                 "-s", str(CONFIG["harts"]), "-nogui", "-netmux", "-cmdline", cmdline]
         started = time.monotonic()
-        self.mux = netmux.Mux(argv, GuestPolicy(self.metadata, CONFIG["egress"]),
+        self.mux = netmux.Mux(argv, GuestPolicy(self.metadata, CONFIG["egress"], intranet=(machine == "work")),
                               _console_sink(f"{machine}:{self.metadata.instance_id}"))
         try:
             if not self.mux.hello.wait(30) or self.mux.dead:
@@ -266,6 +324,12 @@ class Guest:
         return not self.mux.dead
 
     def exec(self, argv, stdin=b"", cwd="", timeout=DEFAULT_TIMEOUT):
+        result, out, err = self.run(argv, stdin, cwd, timeout)
+        result.update(stdout=out.decode(errors="replace"), stderr=err.decode(errors="replace"))
+        return result
+
+    def run(self, argv, stdin=b"", cwd="", timeout=DEFAULT_TIMEOUT, cap=OUTPUT_CAP):
+        """(result, stdout bytes, stderr bytes)."""
         def field(b):
             return struct.pack(">I", len(b)) + b
         request = b"LVX1" + struct.pack(">II", int(timeout * 1000), len(argv))
@@ -294,7 +358,7 @@ class Guest:
                 del buf[:5 + length]
                 if kind in (1, 2):
                     target, name = (out, "stdout") if kind == 1 else (err, "stderr")
-                    room = OUTPUT_CAP - len(target)
+                    room = cap - len(target)
                     target.extend(payload[:max(room, 0)])
                     truncated[name] = truncated[name] or len(payload) > room
                 elif kind == 3:
@@ -304,11 +368,10 @@ class Guest:
                 elif kind == 4:
                     result["error"] = payload.decode(errors="replace")
                     break
-        result.update(stdout=out.decode(errors="replace"), stderr=err.decode(errors="replace"),
-                      seconds=round(time.monotonic() - started, 2), instance_id=self.metadata.instance_id)
+        result.update(seconds=round(time.monotonic() - started, 2), instance_id=self.metadata.instance_id)
         if truncated["stdout"] or truncated["stderr"]:
             result["truncated"] = [k for k, v in truncated.items() if v]
-        return result
+        return result, bytes(out), bytes(err)
 
     def close(self):
         trace("guest", {"event": "shutdown", "machine": self.machine, "instance_id": self.metadata.instance_id})
@@ -325,12 +388,20 @@ class Machines:
         self.spare_error = None
 
     def get_session(self):
+        """The work machine: booted once per MCP session, /work restored from (and saved to) the state directory."""
         with self.session_lock:
             if self.session is None or not self.session.alive:
                 if self.session is not None:
                     self.session.close()
-                self.session = Guest("session")
+                guest = Guest("work")
+                restore_work(guest)
+                self.session = guest
             return self.session
+
+    def save_work(self):
+        with self.session_lock:
+            if self.session is not None and self.session.alive:
+                save_work(self.session)
 
     def warm(self):
         """Boot the session guest and an ephemeral spare in the background."""
@@ -350,10 +421,10 @@ class Machines:
 
             def boot():
                 try:
-                    guest = Guest("ephemeral")
+                    guest = Guest("scratch")
                 except Exception as exc:  # noqa: BLE001
                     self.spare_error = str(exc)
-                    log("ephemeral boot failed:", exc)
+                    log("scratch boot failed:", exc)
                     return
                 with self.lock:
                     self.spare, self.spare_error = guest, None
@@ -369,7 +440,7 @@ class Machines:
             with self.lock:
                 guest, self.spare = self.spare, None
         if guest is None or not guest.alive:
-            guest = Guest("ephemeral")
+            guest = Guest("scratch")
         self._boot_spare()
         return guest
 
@@ -379,7 +450,7 @@ class Machines:
                     "boot_seconds": guest.boot_seconds} if guest and guest.alive else {"state": "not running"}
         with self.lock:
             spare = self.spare
-        return {"session": state(self.session), "ephemeral_spare": state(spare)}
+        return {"work": state(self.session), "scratch_spare": state(spare)}
 
     def close(self):
         for guest in (self.session, self.spare):
@@ -388,6 +459,70 @@ class Machines:
 
 
 MACHINES_RT = Machines()
+
+STATE_DIR = os.environ.get("LVX_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".lvx", "work")
+SEED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed")
+
+
+def _state_tar():
+    return os.path.join(STATE_DIR, "work.tar")
+
+
+def _seed_tar():
+    """/work for a work machine that has never run: the contents of seed/ (README, bin/...)."""
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        if os.path.isdir(SEED_DIR):
+            for root, dirs, files in os.walk(SEED_DIR):
+                dirs.sort()
+                for name in sorted(dirs) + sorted(files):
+                    full = os.path.join(root, name)
+                    rel = os.path.relpath(full, SEED_DIR)
+                    if os.path.isdir(full) and name not in dirs:
+                        continue
+                    tar.add(full, arcname="work/" + rel, recursive=False)
+    return buf.getvalue()
+
+
+def restore_work(guest):
+    path = _state_tar()
+    data = open(path, "rb").read() if os.path.exists(path) else _seed_tar()
+    result, _, err = guest.run(["tar", "-xf", "-", "-C", "/"], data, "/", 120)
+    if result.get("exit_code") != 0:
+        log("restoring /work failed:", result, err[-300:])
+    trace("guest", {"event": "restore", "bytes": len(data), "from": "state" if os.path.exists(path) else "seed"})
+
+
+def save_work(guest):
+    result, out, err = guest.run(["tar", "-cf", "-", "-C", "/", "work"], b"", "/", 120, cap=256 << 20)
+    if result.get("exit_code") != 0 or result.get("truncated"):
+        log("saving /work failed:", result, err[-300:])
+        return
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = _state_tar() + ".tmp"
+    with open(tmp, "wb") as handle:
+        handle.write(out)
+    os.replace(tmp, _state_tar())
+    trace("guest", {"event": "save", "bytes": len(out)})
+
+
+def work_index():
+    """{tool name: first comment line} for executables under work/bin in the saved state (or the seed)."""
+    import io
+    import tarfile
+    path = _state_tar()
+    data = open(path, "rb").read() if os.path.exists(path) else _seed_tar()
+    found = {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        for m in tar.getmembers():
+            parts = m.name.lstrip("./").split("/")
+            if m.isfile() and len(parts) == 3 and parts[:2] == ["work", "bin"]:
+                head = tar.extractfile(m).read(400).decode(errors="replace").splitlines()
+                desc = next((l.lstrip("# ").strip() for l in head[1:4] if l.startswith("#")), "")
+                found[parts[2]] = desc
+    return found
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -427,6 +562,7 @@ def tool_login(_args):
     MACHINES_RT.warm()
     return {
         "machines": [{"name": name, "instructions": text} for name, text in MACHINES.items()],
+        "work_tools": work_index(),
         "common": COMMON,
         "status": MACHINES_RT.status(),
     }
@@ -441,8 +577,12 @@ def tool_exec(args):
     timeout = float(args.get("timeout_seconds") or DEFAULT_TIMEOUT)
     stdin = str(args.get("stdin") or "").encode()
     cwd = str(args.get("cwd") or "")
-    if machine == "session":
-        return {"machine": machine, **MACHINES_RT.get_session().exec(argv, stdin, cwd, timeout)}
+    if machine == "work":
+        guest = MACHINES_RT.get_session()
+        try:
+            return {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
+        finally:
+            MACHINES_RT.save_work()
     guest = MACHINES_RT.take_ephemeral()
     try:
         return {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
@@ -489,7 +629,7 @@ def handle(message):
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            "instructions": "Call login to see the machines (session, ephemeral), then exec argv in one. " + COMMON,
+            "instructions": instructions(),
         }})
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
