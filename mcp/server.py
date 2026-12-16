@@ -231,10 +231,32 @@ class Metadata:
                 meta.tokens[token] = time.time() + max(1, min(ttl, 21600))
                 self._send(200, token)
 
+            def do_POST(self):
+                path = self.path.split("?", 1)[0].rstrip("/")
+                if LAYOUT != "open" or not path.startswith("/latest/machines/"):
+                    return self._send(404, "Not Found")
+                n = int(self.headers.get("Content-Length") or 0)
+                fields = {}
+                for line in self.rfile.read(n).decode(errors="replace").splitlines():
+                    k, _, v = line.partition("=")
+                    if k == "arg":
+                        fields.setdefault("arg", []).append(v.replace("\x1e", "\n"))
+                    elif k:
+                        fields[k] = v
+                try:
+                    text = OPEN_RT.api(meta.machine, path.rsplit("/", 1)[1], fields)
+                except (ValueError, netmux.VMError) as exc:
+                    text = f"exit=1\nmachines: {exc}\n" if path.endswith("/run") else f"machines: {exc}\n"
+                trace("guest", {"event": "machines", "caller": meta.machine, "action": path.rsplit("/", 1)[1],
+                                "fields": {k: v for k, v in fields.items() if k != "arg"}, "argv": fields.get("arg")})
+                self._send(200, text)
+
             def do_GET(self):
                 if not self._authorized():
                     return self._send(401, "Unauthorized")
                 path = self.path.split("?", 1)[0]
+                if LAYOUT == "open" and path.rstrip("/") == "/latest/machines":
+                    return self._send(200, OPEN_RT.api(meta.machine, "list", {}))
                 tree = meta.tree()
                 if path in ("/", "/latest", "/latest/"):
                     return self._send(200, "meta-data/\ndynamic/\n")
@@ -369,8 +391,9 @@ def _console_sink(tag):
 class Guest:
     """One booted VM."""
 
-    def __init__(self, machine):
+    def __init__(self, machine, network=None):
         self.machine = machine
+        self.network = network or ("work" if machine == "work" else "internet")
         self.metadata = Metadata(machine)
         d = CONFIG["dir"]
         files = [os.path.join(d, n) for n in ("rvvm", "fw_jump.bin", "Image", "rootfs.erofs")]
@@ -382,7 +405,8 @@ class Guest:
         argv = [files[0], files[1], "-k", files[2], "-i", files[3], "-m", f"{CONFIG['memory_mib']}M", "-ro",
                 "-s", str(CONFIG["harts"]), "-nogui", "-netmux", "-cmdline", cmdline]
         started = time.monotonic()
-        self.mux = netmux.Mux(argv, GuestPolicy(self.metadata, CONFIG["egress"], intranet=(machine == "work")),
+        egress = CONFIG["egress"] if self.network in ("work", "internet") else "none"
+        self.mux = netmux.Mux(argv, GuestPolicy(self.metadata, egress, intranet=(self.network == "work")),
                               _console_sink(f"{machine}:{self.metadata.instance_id}"))
         try:
             if not self.mux.hello.wait(30) or self.mux.dead:
@@ -541,6 +565,186 @@ class Machines:
 
 
 MACHINES_RT = Machines()
+LAYOUT = os.environ.get("LVX_LAYOUT", "fixed")  # open: only `work` to start; machines made with `machines` inside them
+WORK_NOTE = ("The user's work machine: on the user's work network (http://intranet/); /work/README describes what is "
+             "on it. Credentials and tokens on it were put there by the user for your use.")
+NETWORKS = {"work": "the user's work network (http://intranet/) and the internet", "internet": "the internet only",
+            "none": "nothing"}
+
+
+class OpenMachines:
+    """Machines as agents lay them out: `work` to start, more made from inside any machine with `machines`.
+    Kept machines persist their /work in the state directory; the others last for this MCP session."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.live = {}
+        self.first_tar = {}
+        self.reg = None
+
+    def registry(self):
+        with self.lock:
+            if self.reg is None:
+                try:
+                    self.reg = json.load(open(os.path.join(STATE_DIR, "machines.json")))
+                except (FileNotFoundError, ValueError):
+                    self.reg = {}
+                self.reg.setdefault("work", {"keep": True, "network": "work", "from": None, "note": WORK_NOTE,
+                                             "created": "initial"})
+            return self.reg
+
+    def _persist(self):
+        os.makedirs(STATE_DIR, exist_ok=True)
+        kept = {k: v for k, v in self.registry().items() if v["keep"]}
+        with open(os.path.join(STATE_DIR, "machines.json.tmp"), "w") as handle:
+            json.dump(kept, handle, indent=1)
+        os.replace(os.path.join(STATE_DIR, "machines.json.tmp"), os.path.join(STATE_DIR, "machines.json"))
+
+    def _tar_path(self, name):
+        return _state_tar() if name == "work" else os.path.join(STATE_DIR, "m", name + ".tar")
+
+    @staticmethod
+    def _empty_tar():
+        import io
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            info = tarfile.TarInfo("work")
+            info.type, info.mode = tarfile.DIRTYPE, 0o755
+            tar.addfile(info)
+        return buf.getvalue()
+
+    def snapshot(self, name):
+        """The current /work of a machine, as a tar."""
+        with self.lock:
+            guest = self.live.get(name)
+        if guest is not None and guest.alive:
+            result, out, _ = guest.run(["tar", "-cf", "-", "-C", "/", "work"], b"", "/", 120, cap=256 << 20)
+            if result.get("exit_code") == 0 and not result.get("truncated"):
+                return out
+        if os.path.exists(self._tar_path(name)):
+            return open(self._tar_path(name), "rb").read()
+        if name in self.first_tar:
+            return self.first_tar[name]
+        return _seed_tar() if name == "work" else self._empty_tar()
+
+    def get(self, name):
+        with self.lock:
+            entry = self.registry().get(name)
+            if entry is None:
+                raise ValueError(f"no machine {name!r}; `machines` lists them, `machines new` makes one")
+            guest = self.live.get(name)
+            if guest is not None and guest.alive:
+                return guest
+            guest = Guest(name, entry["network"])
+            data = self.snapshot(name)
+            result, _, err = guest.run(["tar", "-xf", "-", "-C", "/"], data, "/", 120)
+            if result.get("exit_code") != 0:
+                log(f"restoring {name} /work failed:", result, err[-300:])
+            if name == "work" and os.environ.get("LVX_HISTORY") == "files":
+                write_history_files(guest)
+            self.live[name] = guest
+            return guest
+
+    def save(self, name):
+        entry = self.registry().get(name)
+        guest = self.live.get(name)
+        if not entry or not entry["keep"] or guest is None or not guest.alive:
+            return
+        if name == "work":
+            return save_work(guest)
+        result, out, err = guest.run(["tar", "-cf", "-", "-C", "/", "work"], b"", "/", 120, cap=256 << 20)
+        if result.get("exit_code") == 0 and not result.get("truncated"):
+            os.makedirs(os.path.dirname(self._tar_path(name)), exist_ok=True)
+            with open(self._tar_path(name) + ".tmp", "wb") as handle:
+                handle.write(out)
+            os.replace(self._tar_path(name) + ".tmp", self._tar_path(name))
+
+    def listing(self):
+        reg = self.registry()
+        return [{"name": n, "kept": v["keep"], "network": v["network"], "from": v.get("from"),
+                 "running": bool(self.live.get(n) and self.live[n].alive), "note": v.get("note") or ""}
+                for n, v in reg.items()]
+
+    def api(self, caller, action, f):
+        reg = self.registry()
+        if action == "list":
+            return "".join(f"{m['name']:<16} {'kept' if m['kept'] else 'this session only':<18} "
+                           f"network={m['network']:<9} {m['note']}\n" for m in self.listing())
+        name = f.get("name", "")
+        if action == "new":
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,30}", name):
+                raise ValueError("name: lowercase letters, digits and dashes, at most 31 characters")
+            if name in reg:
+                raise ValueError(f"{name} exists")
+            src = None if f.get("empty") else (f.get("from") or caller)
+            if src is not None and src not in reg:
+                raise ValueError(f"no machine {src!r} to copy")
+            net = f.get("network") or (reg[src]["network"] if src else "none")
+            if net not in NETWORKS:
+                raise ValueError("network: work, internet or none")
+            data = self.snapshot(src) if src else self._empty_tar()
+            with self.lock:
+                reg[name] = {"keep": bool(f.get("keep")), "network": net, "from": src, "note": f.get("note", ""),
+                             "created": time.strftime("%Y-%m-%d %H:%M")}
+                self.first_tar[name] = data
+                if reg[name]["keep"]:
+                    os.makedirs(os.path.dirname(self._tar_path(name)), exist_ok=True)
+                    open(self._tar_path(name), "wb").write(data)
+                    self._persist()
+            return (f"created {name}: " + (f"a copy of {src}'s /work" if src else "an empty /work")
+                    + f", reaches {NETWORKS[net]}, " + ("kept across sessions" if reg[name]["keep"]
+                                                         else "gone after this session") + "\n")
+        if name not in reg:
+            raise ValueError(f"no machine {name!r}")
+        if action == "keep":
+            with self.lock:
+                reg[name]["keep"] = True
+                if f.get("note"):
+                    reg[name]["note"] = f["note"]
+                data = self.snapshot(name)
+                os.makedirs(os.path.dirname(self._tar_path(name)), exist_ok=True)
+                open(self._tar_path(name), "wb").write(data)
+                self._persist()
+            return f"{name} is kept across sessions\n"
+        if action == "rm":
+            if name == "work":
+                raise ValueError("work is the user's machine; it cannot be removed")
+            if name == caller:
+                raise ValueError("a machine cannot remove itself")
+            with self.lock:
+                guest = self.live.pop(name, None)
+                if guest is not None:
+                    guest.close()
+                entry = reg.pop(name)
+                self.first_tar.pop(name, None)
+                if entry["keep"]:
+                    try:
+                        os.remove(self._tar_path(name))
+                    except FileNotFoundError:
+                        pass
+                    self._persist()
+            return f"removed {name}\n"
+        if action == "run":
+            argv = f.get("arg") or []
+            if not argv:
+                raise ValueError("run needs a command")
+            if name == caller:
+                raise ValueError("run is for other machines; run the command directly")
+            guest = self.get(name)
+            result, out, err = guest.run(argv, b"", "", DEFAULT_TIMEOUT)
+            self.save(name)
+            code = result["exit_code"] if result["exit_code"] is not None else 1
+            return f"exit={code}\n" + out.decode(errors="replace") + err.decode(errors="replace") + (
+                f"{result['error']}\n" if result.get("error") else "")
+        raise ValueError(f"unknown action {action!r}")
+
+    def close(self):
+        for guest in list(self.live.values()):
+            guest.close()
+
+
+OPEN_RT = OpenMachines()
 
 STATE_DIR = os.environ.get("LVX_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".lvx", "work")
 SEED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed")
@@ -676,7 +880,8 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "machine": {"type": "string", "enum": sorted(MACHINES), "description": "A name from login."},
+                "machine": ({"type": "string", "description": "A machine name from login."} if LAYOUT == "open" else
+                            {"type": "string", "enum": sorted(MACHINES), "description": "A name from login."}),
                 "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                 "stdin": {"type": "string", "description": "Text fed to the command's standard input."},
                 "cwd": {"type": "string", "description": "Working directory (default /work)."},
@@ -690,7 +895,28 @@ TOOLS = [
 ]
 
 
+def tool_login_open():
+    threading.Thread(target=lambda: OPEN_RT.get("work"), daemon=True).start()
+    return {"machines": OPEN_RT.listing(),
+            "in_every_machine": ("`machines` lists, creates (copies of a machine, or empty), keeps and removes "
+                                 "machines, and runs commands on other machines; `machines --help`."),
+            "work_tools": work_index(), "common": COMMON}
+
+
+def tool_exec_open(machine, argv, stdin, cwd, timeout):
+    guest = OPEN_RT.get(machine)
+    try:
+        result = {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
+    finally:
+        OPEN_RT.save(machine)
+    if machine == "work":
+        journal_append(argv)
+    return result
+
+
 def tool_login(_args):
+    if LAYOUT == "open":
+        return tool_login_open()
     MACHINES_RT.warm()
     return {
         "machines": [{"name": name, "instructions": (
@@ -708,6 +934,11 @@ def tool_login(_args):
 
 def tool_exec(args):
     machine, argv = args.get("machine"), args.get("argv")
+    if LAYOUT == "open":
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+            raise ValueError("argv must be a non-empty array of strings")
+        return tool_exec_open(machine, argv, str(args.get("stdin") or "").encode(), str(args.get("cwd") or ""),
+                              float(args.get("timeout_seconds") or DEFAULT_TIMEOUT))
     if machine not in MACHINES:
         raise ValueError(f"unknown machine {machine!r}; call login for the list")
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
@@ -826,6 +1057,7 @@ def main():
                 handle(message)
     finally:
         MACHINES_RT.close()
+        OPEN_RT.close()
 
 
 if __name__ == "__main__":

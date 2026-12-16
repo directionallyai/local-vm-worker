@@ -1,0 +1,69 @@
+#!/bin/sh
+# machines: list, create, keep, remove machines, and run commands on them (talks to the host's metadata service)
+M=http://169.254.169.254/latest/machines
+
+usage() {
+  cat <<'EOF'
+usage:
+  machines                              list machines (name, kept or this session only, network, note)
+  machines new NAME [options]           create a machine; by default a copy of the machine you are on
+      --from SRC                        copy SRC's /work instead
+      --empty                           start with an empty /work
+      --keep                            keep it (its /work persists across sessions); default: gone after this session
+      --network work|internet|none      what it can reach; default: the same as its source (none if --empty)
+      --note TEXT                       what it is for (shown in listings)
+  machines keep NAME [--note TEXT]      keep an existing machine across sessions
+  machines rm NAME                      remove a machine and its /work
+  machines run NAME -- CMD [ARG...]     run a command on another machine; prints its output, returns its exit code
+
+Machines are riscv64 Linux with busybox. /work is the part that is kept; everything else is fresh at every boot.
+EOF
+}
+
+post() {  # post ACTION BODY: BODY is key=value lines
+  printf '%s\n' "$2" > /tmp/.machines.$$
+  wget -qO- --post-file /tmp/.machines.$$ "$M/$1"
+  rc=$?
+  rm -f /tmp/.machines.$$
+  return $rc
+}
+
+body() {  # one key=value line per pair, newlines in values turned into spaces
+  while [ $# -gt 1 ]; do printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ')"; shift 2; done
+}
+
+case "${1:-list}" in
+  -h|--help|help) usage ;;
+  list) wget -qO- "$M" ;;
+  new)
+    [ -n "${2:-}" ] || { usage >&2; exit 2; }
+    name=$2; shift 2; from=""; empty=""; keep=""; net=""; note=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --from) from=$2; shift 2 ;;
+        --empty) empty=1; shift ;;
+        --keep) keep=1; shift ;;
+        --network) net=$2; shift 2 ;;
+        --note) note=$2; shift 2 ;;
+        *) echo "machines: unknown option $1" >&2; exit 2 ;;
+      esac
+    done
+    post new "$(body name "$name" from "$from" empty "$empty" keep "$keep" network "$net" note "$note")" ;;
+  keep)
+    [ -n "${2:-}" ] || { usage >&2; exit 2; }
+    name=$2; note=""; [ "${3:-}" = --note ] && note=${4:-}
+    post keep "$(body name "$name" note "$note")" ;;
+  rm)
+    [ -n "${2:-}" ] || { usage >&2; exit 2; }
+    post rm "$(body name "$2")" ;;
+  run)
+    [ -n "${2:-}" ] && [ "${3:-}" = -- ] && [ -n "${4:-}" ] || { usage >&2; exit 2; }
+    name=$2; shift 3
+    args=""; for a in "$@"; do args="$args$(printf 'arg=%s' "$(printf '%s' "$a" | tr '\n' '\036')")
+"; done
+    out=$(post run "$(printf 'name=%s\n%s' "$name" "$args")") || { echo "machines: run failed" >&2; exit 1; }
+    code=$(printf '%s\n' "$out" | head -1 | sed -n 's/^exit=//p')
+    printf '%s\n' "$out" | sed 1d
+    exit "${code:-1}" ;;
+  *) usage >&2; exit 2 ;;
+esac
