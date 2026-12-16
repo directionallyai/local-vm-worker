@@ -863,6 +863,17 @@ def _collect_attach(guest, d):
         data = tar.extractfile(m).read()
         ext = os.path.splitext(name)[1].lower()
         mime = mimetypes.guess_type(name)[0] or ("text/plain" if ext in ATTACH_TEXT else "application/octet-stream")
+        if ext == ".url":  # an internet shortcut: returned as a link, not as a file
+            text = data.decode(errors="replace")
+            hit = re.search(r"^URL=(\S+)", text, re.M) or re.match(r"\s*(https?://\S+)", text)
+            if hit:
+                title = re.search(r"^Title=(.+)$", text, re.M)
+                link = {"type": "resource_link", "uri": hit.group(1), "name": os.path.splitext(os.path.basename(name))[0]}
+                if title:
+                    link["description"] = title.group(1).strip()
+                blocks.append(link)
+                listing.append({"name": name, "url": hit.group(1)})
+                continue
         listing.append({"name": name, "bytes": len(data), "mime_type": mime})
         if mime.startswith("image/"):
             blocks.append({"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime})
@@ -960,7 +971,8 @@ if EXEC_STYLE == "union":
 
 if ATTACH:
     TOOLS = [t if t["name"] != "exec" else {**t, "description": t["description"] +
-             " Files the command writes into the directory $ATTACH come back with the result (images are shown to you)."}
+             " Files the command writes into the directory $ATTACH come back with the result (images are shown to you; a .url "
+             "shortcut comes back as a link)."}
              for t in TOOLS]
 
 HANDLERS = {"login": tool_login, "exec": tool_exec}
