@@ -31,6 +31,8 @@ Environment:
                  argv: an argv array only | command: a shell string only
   LVX_MOTD       1 (default): login's description shows each machine's /etc/motd (work: /work/etc/motd, editable,
                  kept) | 0: no motd
+  LVX_ATTACH     1: every command runs with $ATTACH, a fresh directory; files left in it come back as content blocks
+                 (images and audio as such, text inline, anything else as an embedded resource)
   LVX_SOR        1: the work README names the intranet and finance API as the systems of record (experiment)
   LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
                  entry) and login asks agents to keep it
@@ -826,6 +828,55 @@ def tool_login(_args):
     }
 
 
+ATTACH = os.environ.get("LVX_ATTACH") == "1"  # files a command writes into $ATTACH come back as content blocks
+ATTACH_MAX_FILES, ATTACH_MAX_BYTES = 10, 8 << 20
+ATTACH_TEXT = {".txt", ".md", ".csv", ".json", ".log", ".html", ".xml", ".yaml", ".yml", ".tsv", ".sh", ".py"}
+
+
+def _with_attach(argv):
+    """Run argv with $ATTACH set to a fresh, empty directory; returns (wrapped argv, directory)."""
+    d = "/tmp/.attach/" + uuid.uuid4().hex[:12]
+    return ["sh", "-c", 'mkdir -p "$0" && ATTACH="$0" && export ATTACH && exec "$@"', d] + argv, d
+
+
+def _collect_attach(guest, d):
+    """The files left in $ATTACH, as MCP content blocks plus a short listing for the structured result."""
+    import base64
+    import io
+    import mimetypes
+    import tarfile
+    res, out, _ = guest.run(["sh", "-c", f'cd "{d}" 2>/dev/null && tar -cf - . ; rm -rf "{d}"'], b"", "/", 60,
+                            cap=ATTACH_MAX_FILES * ATTACH_MAX_BYTES + (1 << 20))
+    blocks, listing = [], []
+    if not out:
+        return blocks, listing
+    try:
+        tar = tarfile.open(fileobj=io.BytesIO(out if isinstance(out, bytes) else out.encode("latin-1")))
+        members = [m for m in tar.getmembers() if m.isfile()]
+    except tarfile.TarError:
+        return blocks, listing
+    for m in sorted(members, key=lambda m: m.name)[:ATTACH_MAX_FILES]:
+        name = m.name.lstrip("./")
+        if m.size > ATTACH_MAX_BYTES:
+            listing.append({"name": name, "bytes": m.size, "skipped": "too large"})
+            continue
+        data = tar.extractfile(m).read()
+        ext = os.path.splitext(name)[1].lower()
+        mime = mimetypes.guess_type(name)[0] or ("text/plain" if ext in ATTACH_TEXT else "application/octet-stream")
+        listing.append({"name": name, "bytes": len(data), "mime_type": mime})
+        if mime.startswith("image/"):
+            blocks.append({"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime})
+        elif mime.startswith("audio/"):
+            blocks.append({"type": "audio", "data": base64.b64encode(data).decode(), "mimeType": mime})
+        elif mime.startswith("text/") or ext in ATTACH_TEXT or mime in ("application/json", "application/xml"):
+            # Claude Code hands the model structuredContent instead of extra text blocks, so text rides in the listing
+            listing[-1]["text"] = data.decode(errors="replace")
+        else:
+            blocks.append({"type": "resource", "resource": {"uri": f"attachment:///{name}", "mimeType": mime,
+                                                            "blob": base64.b64encode(data).decode()}})
+    return blocks, listing
+
+
 def tool_exec(args):
     machine, argv = args.get("machine"), args.get("argv")
     if argv is None and isinstance(args.get("command"), str) and args["command"].strip():
@@ -841,8 +892,13 @@ def tool_exec(args):
     cwd = str(args.get("cwd") or "")
     if machine == "work":
         guest = MACHINES_RT.get_session()
+        run_argv, adir = _with_attach(argv) if ATTACH else (argv, None)
         try:
-            result = {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
+            result = {"machine": machine, **guest.exec(run_argv, stdin, cwd, timeout)}
+            if adir:
+                result["_blocks"], listing = _collect_attach(guest, adir)
+                if listing:
+                    result["attachments"] = listing
         finally:
             if USERLAND == "std":
                 commit_work(guest, argv)
@@ -852,8 +908,14 @@ def tool_exec(args):
             result["work_tools"] = sorted(work_index())  # the exocortex, visible at the point of use
         return result
     guest = MACHINES_RT.take_ephemeral()
+    run_argv, adir = _with_attach(argv) if ATTACH else (argv, None)
     try:
-        return {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
+        result = {"machine": machine, **guest.exec(run_argv, stdin, cwd, timeout)}
+        if adir:
+            result["_blocks"], listing = _collect_attach(guest, adir)
+            if listing:
+                result["attachments"] = listing
+        return result
     finally:
         guest.close()
 
@@ -896,6 +958,11 @@ if EXEC_STYLE == "union":
             "additionalProperties": False,
         }} for t in TOOLS]
 
+if ATTACH:
+    TOOLS = [t if t["name"] != "exec" else {**t, "description": t["description"] +
+             " Files the command writes into the directory $ATTACH come back with the result (images are shown to you)."}
+             for t in TOOLS]
+
 HANDLERS = {"login": tool_login, "exec": tool_exec}
 _write_lock = threading.Lock()
 
@@ -931,13 +998,14 @@ def call_tool(mid, params):
         return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})
     try:
         result = handler(args)
+        blocks = result.pop("_blocks", []) if isinstance(result, dict) else []
         failed = name == "exec" and (result.get("error") or result.get("exit_code") != 0)
         if name == "exec" and os.environ.get("LVX_RESULT") == "text":
             send({"jsonrpc": "2.0", "id": mid, "result": {
-                "content": [{"type": "text", "text": render_text(result)}], "isError": bool(failed and result.get("error"))}})
+                "content": [{"type": "text", "text": render_text(result)}] + blocks, "isError": bool(failed and result.get("error"))}})
             return
         send({"jsonrpc": "2.0", "id": mid, "result": {
-            "content": [{"type": "text", "text": json.dumps(result, indent=1)}],
+            "content": [{"type": "text", "text": json.dumps(result, indent=1)}] + blocks,
             "structuredContent": result,
             "isError": bool(failed and result.get("error")),
         }})
