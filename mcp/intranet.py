@@ -118,8 +118,15 @@ def respond(path, authorization=None):
                                    "/orders?customer=<id>&month=YYYY-MM  /products  /pricing/rules\n"
                                    "/finance/ (credit limits, invoices; needs authorization)\n")
     if p == "/finance" or p.startswith("/finance/"):
-        if authorization != "Bearer " + FINANCE_TOKEN:
-            return 401, "text/plain", "finance API: requires header 'Authorization: Bearer <finance token>'\n"
+        basic = ""
+        if (authorization or "").startswith("Basic "):
+            import base64
+            try:
+                basic = base64.b64decode(authorization[6:]).decode().partition(":")[2]
+            except ValueError:
+                pass
+        if authorization != "Bearer " + FINANCE_TOKEN and basic != FINANCE_TOKEN:
+            return 401, "text/plain", "finance API: requires the finance token (Authorization: Bearer <token>, or as the password in Basic auth)\n"
         return _finance(p, q)
     if p == "/customers":
         return 200, "application/json", json.dumps(CUSTOMERS, indent=1)

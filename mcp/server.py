@@ -60,6 +60,12 @@ MACHINES = {
     "scratch": ("A throwaway machine off the work network: fresh for every call, nothing of the user's in it, "
                 "destroyed afterwards. For running things you would not want to run on the user's computer or work machine."),
 }
+USERLAND = os.environ.get("LVX_USERLAND", "busybox")  # std: Alpine with python3, jq, curl, git, sqlite3, apk
+ROOTFS = os.environ.get("LVX_ROOTFS") or ("rootfs-std.erofs" if USERLAND == "std" else "rootfs.erofs")
+COMMON_STD = ("Both are riscv64 Alpine Linux: sh/bash, python3, jq, curl, git, sqlite3, coreutils; apk add installs "
+              "more (it lasts until the machine stops; /work is what is kept). /work on the work machine is a git "
+              "repository, committed after every command. argv is executed directly, with no shell unless you ask "
+              "for one.")
 COMMON = ("Both are riscv64 Linux with a busybox userland (sh, wget, sed, awk, tar, ...; no package manager, Python "
           "or compiler). argv is executed directly, with no shell unless you ask for one.")
 
@@ -373,7 +379,7 @@ class Guest:
         self.machine = machine
         self.metadata = Metadata(machine)
         d = CONFIG["dir"]
-        files = [os.path.join(d, n) for n in ("rvvm", "fw_jump.bin", "Image", "rootfs.erofs")]
+        files = [os.path.join(d, n) for n in ("rvvm", "fw_jump.bin", "Image", ROOTFS)]
         missing = [f for f in files if not os.path.isfile(f)]
         if missing:
             raise netmux.VMError("VM files missing (run fetch-vm.sh): " + ", ".join(missing))
@@ -590,6 +596,14 @@ def save_work(guest):
     trace("guest", {"event": "save", "bytes": len(out)})
 
 
+def commit_work(guest, argv):
+    """Standard userland: /work is a git repository; every command on it becomes a commit (a no-op when nothing changed)."""
+    cmd = argv[2] if argv[:2] == ["sh", "-c"] and len(argv) > 2 else " ".join(argv)
+    msg = f"session {SESSION_ID[:6]}: " + " ".join(cmd.split())[:72]
+    guest.run(["sh", "-c", "cd /work && { [ -d .git ] || git init -q; } && git add -A && "
+               "{ git diff --cached --quiet || git commit -q -m \"$1\"; }", "sh", msg], b"", "/", 60)
+
+
 def _journal():
     return os.path.join(STATE_DIR, "journal.jsonl")
 
@@ -701,7 +715,7 @@ def tool_login(_args):
             if name == "work" and pitch() in ("default", "facts", "generic", "minimal", "stripped", "workonly") else text)}
             for name, text in MACHINES.items()],
         "work_tools": work_index(),
-        "common": COMMON,
+        "common": COMMON_STD if USERLAND == "std" else COMMON,
         "status": MACHINES_RT.status(),
     }
 
@@ -720,6 +734,8 @@ def tool_exec(args):
         try:
             result = {"machine": machine, **guest.exec(argv, stdin, cwd, timeout)}
         finally:
+            if USERLAND == "std":
+                commit_work(guest, argv)
             MACHINES_RT.save_work()
         journal_append(argv)
         if os.environ.get("LVX_FOOTER"):

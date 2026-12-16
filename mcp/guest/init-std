@@ -1,0 +1,21 @@
+#!/bin/sh
+# Guest init, standard userland: a tmpfs overlay over the read-only erofs root (so apk add works until the machine
+# stops), the network as RVVM's netmux expects it, conventional config in $HOME, then the exec agent as pid 1.
+export PATH=/work/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+mount -t tmpfs -o mode=0755 tmpfs /ov
+mkdir -p /ov/upper /ov/work /ov/root
+mount -t overlay overlay -o lowerdir=/,upperdir=/ov/upper,workdir=/ov/work /ov/root
+R=/ov/root
+mount -t proc proc $R/proc; mount -t sysfs sysfs $R/sys; mount -t devtmpfs devtmpfs $R/dev 2>/dev/null
+mkdir -p $R/dev/pts $R/dev/shm; mount -t devpts devpts $R/dev/pts 2>/dev/null; mount -t tmpfs tmpfs $R/dev/shm 2>/dev/null
+NOW=$(sed -n 's/.*now=\([0-9]*\).*/\1/p' $R/proc/cmdline); [ -n "$NOW" ] && date -s @$NOW >/dev/null
+mount -t tmpfs -o mode=0755 tmpfs $R/work; chmod 1777 $R/tmp
+echo 'nameserver 1.1.1.1' > $R/etc/resolv.conf
+ip link set dev lo up; ip link set dev eth0 up
+ip addr add 192.168.0.100/24 dev eth0; ip route add default via 192.168.0.1 dev eth0
+hostname lvx
+printf '[user]\n\tname = agent\n\temail = agent@lvx.invalid\n[safe]\n\tdirectory = *\n[init]\n\tdefaultBranch = main\n' > $R/root/.gitconfig
+printf 'netrc-optional\n' > $R/root/.curlrc; ln -s /work/.netrc $R/root/.netrc
+echo "[lvx] $(cut -c1-60 /proc/version)"
+cd $R/work
+exec chroot $R /bin/sh -c 'cd /work && exec /usr/sbin/lvx-agent'
