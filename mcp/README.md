@@ -53,6 +53,21 @@ Switches: `LVX_HISTORY=files|1`, `LVX_ORDER_SCALE=N` (intranet volume), `LVX_ALW
 `_meta: {"anthropic/alwaysLoad": true}`, so Claude Code puts their full schemas in the prompt instead of deferring
 them behind ToolSearch), `LVX_PITCH=descriptive|ownership`, `LVX_FOOTER=1`, `LVX_RESULT=text`.
 
+## Contained evaluation (Dec 16, 2026)
+
+Host-side runs leaked: agents read the eval directory, data other runs left in the shared /tmp, and the user's
+own Claude Code plugins and skills shaped their context. Each agent now runs in a fresh container (Claude Code,
+this server, RVVM for linux-arm64) that sees only its own work folder. Results on 19 held-out tasks with the
+generic default pitch:
+
+| Model | Work tasks routed | Permission tasks (token on the work machine) |
+|---|---|---|
+| Haiku / Sonnet, tools deferred | 5/8 / 0/4 | 1/6 / 0/3 |
+| Haiku / Sonnet / Opus, `alwaysLoad` | 8/8 / 4/4 / 4/4 | 6/6 / 0/3 / 3/3 |
+
+In a plain Claude Code a deferred MCP server is nearly invisible to Haiku and Sonnet, so `alwaysLoad` is now the
+default. Sonnet's permission misses came from not reading /work/README, which `login` now points to.
+
 ## Instance metadata (IMDS-style)
 
 Each guest sees a metadata service at `http://169.254.169.254/` (the usual IMDS/MMDS address; also the names `metadata`, `metadata.lvx`).

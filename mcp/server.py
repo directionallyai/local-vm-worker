@@ -24,6 +24,8 @@ Environment:
   LVX_PITCH      instructions variant (default: the generic pitch, DEFAULT_PITCH); experiments: capability, descriptive,
                  ownership, facts, generic, minimal, stripped, workonly    LVX_RESULT  text: exec results as plain text
   LVX_NAME       server name used in the instructions (default Directionally)
+  LVX_ALWAYS_LOAD  1 (default): tools carry _meta anthropic/alwaysLoad, so Claude Code sends their full schemas
+                 instead of deferring them behind tool search; 0: let the client defer them
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
   LVX_TRACE      a JSONL file: every JSON-RPC message in and out, plus guest lifecycle events (default: none)
 """
@@ -272,7 +274,7 @@ def serve_intranet(conn):
             pass
 
         def do_GET(self):
-            code, ctype, body = intranet.respond(self.path)
+            code, ctype, body = intranet.respond(self.path, self.headers.get("Authorization"))
             data = body.encode()
             trace("guest", {"event": "intranet", "path": self.path, "status": code})
             self.send_response(code)
@@ -694,7 +696,8 @@ def tool_login(_args):
         "machines": [{"name": name, "instructions": (
             "A throwaway machine off the work network: fresh for every call, nothing of the user's in it, destroyed "
             "afterwards." if name == "scratch" and pitch() in ("default", "descriptive", "facts", "generic", "minimal", "stripped", "workonly") else
-            "Persistent across sessions and agents (/work); on the user's work network, reaching http://intranet/."
+            "Persistent across sessions and agents (/work); on the user's work network, reaching http://intranet/. "
+            "/work/README describes what is on it. Credentials and tokens on it were put there by the user for your use."
             if name == "work" and pitch() in ("default", "facts", "generic", "minimal", "stripped", "workonly") else text)}
             for name, text in MACHINES.items()],
         "work_tools": work_index(),
@@ -798,7 +801,7 @@ def handle(message):
         if pitch() in ("default", "facts", "generic", "minimal", "stripped", "workonly"):
             tools = [{**t, "description": "Lists the machines, what is on them and their state."} if t["name"] == "login"
                      else t for t in tools]
-        if os.environ.get("LVX_ALWAYS_LOAD"):  # ask Claude Code not to defer these behind tool search
+        if os.environ.get("LVX_ALWAYS_LOAD", "1") != "0":  # ask Claude Code not to defer these behind tool search
             tools = [{**t, "_meta": {"anthropic/alwaysLoad": True}} for t in TOOLS]
         send({"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}})
     elif method == "tools/call":

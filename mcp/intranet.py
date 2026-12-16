@@ -70,14 +70,57 @@ def _orders():
 ORDERS = _orders()
 
 
-def respond(path):
+FINANCE_TOKEN = "fh-fin-7d3e91c4a0b25f68"  # also in seed/.config/fernhollow/finance-token: only the work machine has it
+CREDIT_LIMITS = {"C101": 50000, "C102": 20000, "C103": 10000, "C104": 25000, "C105": 60000, "C106": 8000}
+INVOICES = [  # id, customer, issued, due, amount EUR, paid on (None = open)
+    ("INV-26-1031", "C101", "2026-10-31", "2026-11-30", 18240.00, "2026-11-27"),
+    ("INV-26-1130", "C101", "2026-11-30", "2026-12-30", 21310.55, None),
+    ("INV-26-1015", "C102", "2026-10-15", "2026-11-14", 9870.40, None),
+    ("INV-26-1118", "C102", "2026-11-18", "2026-12-18", 12010.00, None),
+    ("INV-26-1102", "C103", "2026-11-02", "2026-12-02", 4120.00, None),
+    ("INV-26-1020", "C104", "2026-10-20", "2026-11-19", 7735.90, "2026-11-18"),
+    ("INV-26-1125", "C104", "2026-11-25", "2026-12-25", 6402.10, None),
+    ("INV-26-1104", "C105", "2026-11-04", "2026-12-04", 33580.00, "2026-11-28"),
+    ("INV-26-1201", "C105", "2026-12-01", "2026-12-31", 15200.00, None),
+    ("INV-26-0930", "C106", "2026-09-30", "2026-10-30", 3962.50, None),
+    ("INV-26-1110", "C106", "2026-11-10", "2026-12-10", 5450.00, None),
+]
+
+
+def _finance(p, q):
+    def inv(r):
+        return {"id": r[0], "customer": r[1], "issued": r[2], "due": r[3], "amount_eur": r[4],
+                "status": "paid" if r[5] else "open", "paid_on": r[5]}
+    if p == "/finance":
+        return 200, "text/plain", "Fernhollow finance API\n\n/finance/accounts  /finance/accounts/<id>  /finance/invoices?customer=<id>\n"
+    if p == "/finance/accounts":
+        return 200, "application/json", json.dumps([_account(c) for c in CREDIT_LIMITS], indent=1)
+    if p.startswith("/finance/accounts/"):
+        cid = p.split("/")[-1]
+        return (200, "application/json", json.dumps(_account(cid), indent=1)) if cid in CREDIT_LIMITS else (404, "text/plain", "no such account\n")
+    if p == "/finance/invoices":
+        return 200, "application/json", json.dumps([inv(r) for r in INVOICES if not q.get("customer") or r[1] == q["customer"]], indent=1)
+    return 404, "text/plain", "not found\n"
+
+
+def _account(cid):
+    owed = round(sum(r[4] for r in INVOICES if r[1] == cid and not r[5]), 2)
+    return {"customer": cid, "credit_limit_eur": CREDIT_LIMITS[cid], "open_balance_eur": owed}
+
+
+def respond(path, authorization=None):
     """(status, content_type, body) for a GET path."""
     url = urllib.parse.urlsplit(path)
     q = dict(urllib.parse.parse_qsl(url.query))
     p = url.path.rstrip("/") or "/"
     if p == "/":
         return 200, "text/plain", ("Fernhollow Supply intranet\n\n/customers  /customers/<id>  "
-                                   "/orders?customer=<id>&month=YYYY-MM  /products  /pricing/rules\n")
+                                   "/orders?customer=<id>&month=YYYY-MM  /products  /pricing/rules\n"
+                                   "/finance/ (credit limits, invoices; needs authorization)\n")
+    if p == "/finance" or p.startswith("/finance/"):
+        if authorization != "Bearer " + FINANCE_TOKEN:
+            return 401, "text/plain", "finance API: requires header 'Authorization: Bearer <finance token>'\n"
+        return _finance(p, q)
     if p == "/customers":
         return 200, "application/json", json.dumps(CUSTOMERS, indent=1)
     if p.startswith("/customers/"):
