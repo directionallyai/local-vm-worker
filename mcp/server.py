@@ -68,10 +68,9 @@ USERLAND = os.environ.get("LVX_USERLAND", "std")  # std: Alpine with python3, jq
 ROOTFS = os.environ.get("LVX_ROOTFS") or ("rootfs-std.erofs" if USERLAND == "std" else "rootfs.erofs")
 COMMON_STD = ("Both are riscv64 Alpine Linux: sh/bash, python3, jq, curl, git, sqlite3, coreutils; apk add installs "
               "more (it lasts until the machine stops; /work is what is kept). /work on the work machine is a git "
-              "repository, committed after every command. argv is executed directly, with no shell unless you ask "
-              "for one.")
+              "repository, committed after every command.")
 COMMON = ("Both are riscv64 Linux with a busybox userland (sh, wget, sed, awk, tar, ...; no package manager, Python "
-          "or compiler). argv is executed directly, with no shell unless you ask for one.")
+          "or compiler).")
 
 
 DEFAULT_PITCH = ("{name} gives you machines beyond this computer. They may have networks, services, tools, permissions "
@@ -489,6 +488,9 @@ class Machines:
                 except BaseException:
                     guest.close()
                     raise
+                if USERLAND == "std":
+                    guest.run(["sh", "-c", "cd /work && [ -d .git ] || { git init -q && git add -A && "
+                               "git commit -q -m 'seed: /work as the user set it up'; }"], b"", "/", 60)
                 if os.environ.get("LVX_HISTORY") == "files":
                     write_history_files(guest)
                 self.session = guest
@@ -564,6 +566,12 @@ def _state_tar():
     return os.path.join(STATE_DIR, "work.tar")
 
 
+def _as_root(info):
+    info.uid = info.gid = 0
+    info.uname = info.gname = "root"
+    return info
+
+
 def _seed_tar():
     """/work for a work machine that has never run: the contents of seed/ (README, bin/...)."""
     import io
@@ -578,7 +586,7 @@ def _seed_tar():
                     rel = os.path.relpath(full, SEED_DIR)
                     if os.path.isdir(full) and name not in dirs:
                         continue
-                    tar.add(full, arcname="work/" + rel, recursive=False)
+                    tar.add(full, arcname="work/" + rel, recursive=False, filter=_as_root)
     return buf.getvalue()
 
 
@@ -730,7 +738,6 @@ def tool_login(_args):
             for name, text in MACHINES.items()],
         "work_tools": work_index(),
         "common": COMMON_STD if USERLAND == "std" else COMMON,
-        "status": MACHINES_RT.status(),
     }
 
 
