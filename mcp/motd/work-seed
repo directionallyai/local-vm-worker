@@ -1,0 +1,5 @@
+Fernhollow Supply work server, on the company network.
+  intranet       customers, orders, products, pricing rules   (http://intranet/)
+  finance API    credit limits, balances, invoices            (token in /work/.config/fernhollow)
+  kept tools     intranet
+Systems of record: intranet and finance. Docs, chat and exports are copies.

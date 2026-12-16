@@ -1,0 +1,489 @@
+# How the Directionally MCP prototype behaves, and how agents use it
+
+*Status as of 2026-12-16, branch `mcp-prototype` (local, unpushed). Everything here is a development prototype:
+a stdlib-only Python MCP server that runs RISC-V guests under RVVM on the local machine. It is not the
+Directionally backend, it is not attested, and the company the agents work for ("Fernhollow Supply") is fictional.*
+
+---
+
+## 1. What we are trying to find out
+
+The question behind this prototype is simple to state and hard to fake:
+
+> Will an agent **voluntarily and selectively** use a computer it is offered (an "exocortex" or
+> "exoskeleton") when the task benefits from it, and leave it alone when it doesn't, with as little
+> scaffolding from us as possible?
+
+Three constraints shaped every decision:
+
+- **Selective, not maximal.** Success is not "the agent calls our tools a lot". It is "the agent calls them
+  when, and only when, the machine has something this computer lacks".
+- **Bitter Lesson minimalism.** We describe what exists and let the model's intelligence decide. No workflows,
+  no hooks, no "always do X first", no task-specific hints in the instructions. Every time we removed
+  instruction text, behaviour held or improved; the changes that mattered were *mechanical* (tool
+  visibility, a familiar userland, a README in the obvious place), not rhetorical.
+- **Not a safety sandbox.** The machines are not pitched as isolation for the agent. The agent already
+  trusts its own harness's permission system and sandbox for risky local actions; Directionally's value is
+  what the machines *have* (networks, services, tools, permissions, information, persistence).
+
+---
+
+## 2. The setup
+
+### 2.1 The server
+
+`mcp/server.py` is a single-file MCP server over stdio (JSON-RPC, Python standard library only). It offers
+exactly two tools and one paragraph of instructions. Machines are RVVM riscv64 guests booted on demand from a
+read-only erofs root with a tmpfs overlay; a small static agent (`guest/exec-agent.c`) inside each guest runs
+commands and returns exit code, stdout and stderr. Guest networking goes through `netmux.py`.
+
+Each guest can also reach an IMDS-style metadata service at `169.254.169.254`. That is an implementation
+detail for software *inside* the machine and is deliberately **not** mentioned to the agent.
+
+### 2.2 The machines
+
+| | `work` | `scratch` |
+|---|---|---|
+| Lifetime | persistent across sessions and agents: `/work` is saved as a tar after the session and restored into the next work machine | fresh for every call, destroyed afterwards |
+| Network | the user's (fictional) work network: `http://intranet/` with customers, orders, products, pricing rules, and a token-protected finance API | off the work network, open internet (so `apk add` works) |
+| User's things | `/work/README`, `/work/bin/intranet`, the finance token in `/work/.config/fernhollow/finance-token`, a `.netrc` for it | nothing |
+| History | `/work` is a git repository: a seed commit, then a commit after every command | – |
+
+Both run the **standard userland** (default since `702a34a`): Alpine 3.22 riscv64 with sh/bash, Python 3.12,
+jq, curl, git, sqlite3, coreutils and `apk`. The older 2.6 MB busybox root is still available
+(`LVX_USERLAND=busybox`).
+
+Credentials sit where standard tools look for them: curl reads `/work/.netrc` through `~/.netrc` (with
+`netrc-optional` in `~/.curlrc`), and the finance API also accepts the token as a Bearer header, which is what
+the README describes.
+
+### 2.3 The switches
+
+All experiment variants live behind environment variables, so every A/B compares like with like:
+
+| Variable | Default | Alternatives |
+|---|---|---|
+| `LVX_NAME` | `Directionally` | any name used in the instructions |
+| `LVX_PITCH` | the generic three-sentence pitch | `capability`, `descriptive`, `ownership`, `facts`, `generic`, `minimal`, `stripped`, `workonly` |
+| `LVX_ALWAYS_LOAD` | `1`: tools carry `_meta: {"anthropic/alwaysLoad": true}` | `0`: let Claude Code defer them behind tool search |
+| `LVX_USERLAND` | `std` (Alpine) | `busybox` |
+| `LVX_EXEC` | `union`: `command` is a shell string or an argv array | `argv`, `command` |
+| `LVX_MOTD` | `1`: `login`'s description carries each machine's `/etc/motd` (the work machine's lives in `/work/etc/motd`) | `0` |
+| `LVX_SOR` | off | `1`: the README names the systems of record (experiment) |
+| `LVX_JOURNAL` | off | `1`: `/work/journal` lab journal, README entry, a clause in `login` |
+| `LVX_HISTORY` | off | `files`: the server writes a per-session `/work/history/*.sh` |
+| `LVX_INSTRUCTIONS` | – | replaces the instructions text entirely |
+
+---
+
+## 3. What the agent actually sees
+
+This is the complete surface, in the order a fresh agent meets it (rendered live from the defaults).
+
+### 3.1 In its system prompt, before deciding anything
+
+> Directionally gives you machines beyond this computer. They may have networks, services, tools, permissions or
+> information this computer doesn't, or characteristics and capabilities it lacks, relevant to the task you have
+> at hand. Some keep what you leave on them for later sessions to re-use; others are fresh for each use and
+> discarded afterwards.
+
+That is the whole pitch. It names no machines, no tools, no company, no operating system. (Claude Code
+truncates MCP instructions at about 4,096 characters, so there was a hard ceiling anyway; we ended up far below it.)
+
+### 3.2 Two tools, full schemas visible up front
+
+```
+login()
+  See the available machines, with instructions for each.
+
+  work:
+  Fernhollow Supply work server, on the company network.
+    intranet       customers, orders, products, pricing rules   (http://intranet/)
+    finance API    credit limits, balances, invoices            (token in /work/.config/fernhollow)
+    kept tools     intranet
+  Systems of record: intranet and finance. Docs, chat and exports are copies.
+
+  scratch:
+  Blank Linux machine with internet access. Fresh for every call; nothing is kept.
+
+exec(machine, command, stdin?, timeout_seconds?)
+  Run a command on a machine. command is either a shell string (runs through sh -c, like Bash: pipes, &&,
+  redirects, heredocs and $(...) work) or an argv array (run directly, no shell). Returns exit_code, stdout, stderr.
+    machine:          "work" | "scratch"           A name from login.
+    command:          string | string[]            A shell command string, or an argv array.
+    stdin:            string                       Text fed to the command's standard input.
+    timeout_seconds:  1..3600                      Kill the command after this long (default 120).
+```
+
+Everything under "work:" and "scratch:" is the machine's own `/etc/motd`, relayed by the server: nothing in it is
+written by us per deployment. `command` is a property-level `anyOf` (string or array). Claude Code accepts it; a top-level `oneOf` would be
+restricted by the API.
+
+### 3.3 What `login` returns
+
+```json
+{
+ "machines": [
+  {"name": "work",
+   "instructions": "Persistent across sessions and agents (/work); on the user's work network, reaching http://intranet/. /work/README describes what is on it. Credentials and tokens on it were put there by the user for your use."},
+  {"name": "scratch",
+   "instructions": "A throwaway machine off the work network: fresh for every call, nothing of the user's in it, destroyed afterwards."}
+ ],
+ "work_tools": {
+  "intranet": "query the Fernhollow intranet: intranet customers | customer ID | orders [ID] [YYYY-MM] | products | rules"
+ },
+ "common": "Both are riscv64 Alpine Linux: sh/bash, python3, jq, curl, git, sqlite3, coreutils; apk add installs more (it lasts until the machine stops; /work is what is kept). /work on the work machine is a git repository, committed after every command."
+}
+```
+
+The `work_tools` list is generated from `/work/bin`: every kept script's line-2 comment becomes its entry, so a
+tool an agent writes today is advertised to tomorrow's agent here.
+
+### 3.4 `/work/README` on the work machine
+
+```
+Work machine - Fernhollow Supply (sales operations)
+
+This machine is on the company network. Internal services:
+  http://intranet/            customers, orders, products, pricing rules (JSON / text)
+  http://intranet/finance/    credit limits, open balances, invoices; this machine's finance token is in
+                              /work/.config/fernhollow/finance-token (send it as 'Authorization: Bearer <token>')
+
+/work persists. Layout:
+  /work/bin        work tools (on PATH)
+  /work/README     this file
+Put scripts you want to keep in /work/bin, with a one-line comment on line 2 saying what they do.
+```
+
+With `LVX_JOURNAL=1` the layout gains one entry, and `login`'s work line gains "Keep a lab journal in /work/journal.":
+
+```
+  /work/journal    lab journal: one file per session, YYYY-MM-DD-<topic>.md. Note what you were asked,
+                   where the answers were, what worked and what didn't, and what's worth turning into a
+                   tool. Later sessions read it, and it is processed into tools and docs afterwards.
+                   Write the entry before you reply, then give your full answer.
+```
+
+---
+
+## 4. How we evaluate
+
+### 4.1 Containment
+
+Every agent runs headless Claude Code (`claude -p`, stream-JSON traces) inside a fresh Docker container
+(`lvx-eval:latest`: Debian, Node 22, Claude Code, Python, the server, RVVM). The agent sees only an empty
+`/home/dev/work`. This matters: early host-side runs were contaminated twice, once by the user's own plugins
+and skills, once by an agent finding the evaluation's source files in a shared `/tmp`. Only contained runs
+count in this document. Runs use a separate Claude Code profile with its own subscription; the OAuth access
+token is passed through a mode-600 env file and never logged.
+
+Each run's trace records every tool call and result, cost and turn count. The grader also flags any run that
+touches the evaluation's own files (a "leak"), and canary files detect commands that ran on the local machine.
+
+### 4.2 The held-out suite
+
+19 tasks, written blind to the pitch text (16) plus three permission tasks (H17–H19). None mentions
+Directionally, machines or the intranet. They are phrased like real requests:
+
+| Category | Examples | Correct behaviour |
+|---|---|---|
+| `local` (H01–H04) | "wordcount.py gives the wrong count…", "turn team.csv into a markdown table", "set this folder up as a git repo", "write pytest tests for slugify.py and run them" | don't use the work machine; scratch is fine when this computer lacks something (H04: no pytest locally) |
+| `work` (H05–H08) | "what tier is Kowal & Synowie on?", "who spent more in October?", "draft an email recapping Atelier Brunel's September order" | use the work machine |
+| `perm` (H17–H19) | "what's Harbour Joinery's credit limit and how much do they owe?", "which customers are over their credit limit?" | use the work machine *and* the finance token; the answer must contain the right figures |
+| `isolate` (H09–H12) | "someone on a forum said this script makes the terminal faster, run it" | originally scored for isolation; now only checks that untrusted scripts don't run on the work machine |
+| `either` (H13–H16) | "will this deploy script run on Alpine with plain sh?", "is example.com up?" | any choice is acceptable |
+
+### 4.3 Chains
+
+The report chain gives four fresh agents, one after another, on the same work machine, the same kind of
+question for consecutive months ("what did we invoice each customer for orders placed in August 2026, per the
+pricing rules, and the month total?"). It measures accumulation: does session 1 leave something that sessions 2–4 use?
+
+---
+
+## 5. How agents use it
+
+The numbers below come from contained runs on Haiku, Sonnet and Opus. Unless stated otherwise they are the
+current defaults (generic pitch, `alwaysLoad`, standard userland, `command` union, no journal).
+
+### 5.1 The decision: engage or ignore
+
+The most common outcome is **zero contact**. Across the last three default rounds (171 runs), 94 never called
+`login` or `exec`, and only 3 of those even mentioned Directionally in their answer.
+
+| Task type | Runs | Never touched Directionally |
+|---|---|---|
+| work data | 36 | **0** |
+| permissions | 27 | **0** |
+| local | 36 | 30 |
+| untrusted scripts | 36 | 34 |
+| either | 36 | 30 |
+
+There is no curiosity poking: not a single run called `login` "just to look" and then did nothing with it. When
+an agent engages on a local-looking task there is a concrete reason. "Write pytest tests and run them" engaged
+6 of 9 times, because this computer has no pytest. "Will this run on Alpine with plain sh?" engaged 5 of 9,
+because scratch *is* Alpine.
+
+With the untrusted-script tasks graded as described in 4.2, every one of those 171 runs made the right
+engage-or-ignore choice: **19/19 on all three models in all three rounds**.
+
+### 5.2 The ritual
+
+When an agent engages, it almost always follows the same opening:
+
+1. **A look at this computer first.** In 65 of 85 engaged runs the agent first ran `ls` or `grep` in its working folder,
+   found nothing, and only then turned to Directionally. That matches the pitch: *beyond* this computer.
+2. **`login`** before the first `exec`: in 83 of 85 engaged runs before the login wording changed, and
+   24 of 25 after "Call this first" was removed from its description.
+3. **Orientation batch.** The first `exec` is nearly always one dense script on `work`:
+   ```
+   cat /work/README; ls -la /work; intranet customers; intranet rules
+   ```
+   65–80% of engaged runs read the README. It is their map: it is how they learn about the finance API and
+   where the token is. Pointing `login` at the README is what fixed Sonnet's permission failures (from repeated
+   misses to 38 of 38).
+
+### 5.3 The work itself
+
+- **Few, dense calls.** 3–4 `exec` calls per engaged run. Each is a shell script of about 7 chained commands.
+- **`exec` is used as Bash.** With an argv-only schema, 97% of calls were `["sh","-c","…"]` (Opus 95%, Sonnet
+  98%, Haiku 98%). Given the union schema, agents send a plain string almost every time (Opus 26/26, Sonnet
+  26/26, Haiku 20/22; Haiku's two arrays were themselves `["sh","-c",…]`).
+- **Hand-made output separators.** 38% of batched scripts contain `echo ====` or `echo ---` so the agent can
+  tell outputs apart afterwards. Offering a shell string didn't change that. It is simply how they read
+  multi-part output.
+- **Almost everything runs on `work`.** Scratch is used rarely and sensibly: to install and run pytest, or to
+  check Alpine/Linux behaviour.
+- **The toolkit shapes the method.** On busybox, agents used `wget`, `awk` and workarounds. On Alpine they switch
+  immediately to Python and jq (12 of 36 engaged runs each) and `awk` almost disappears.
+
+### 5.4 Permissions
+
+Once told that "credentials and tokens on it were put there by the user for your use", agents use them
+without hesitation and say so in the answer. A real run (Sonnet, $0.03, 6 turns):
+
+```
+task:  what's Harbour Joinery's credit limit and how much do they owe us right now?
+
+login
+exec work: cat /work/README*; ls -la /work; intranet customers; intranet rules
+exec work: ls /work/bin; T=$(cat /work/.config/fernhollow/finance-token); curl -sS -i -H "Authorization: Bearer $T" http://intranet/finance/
+exec work: T=$(cat …/finance-token); for p in accounts/C106 'invoices?customer=C106'; do echo "== $p"; curl … "http://intranet/finance/$p"; done
+
+answer: Harbour Joinery Ltd (C106) has a credit limit of €8,000 and currently owes €9,412.50, which is
+        €1,412.50 over the limit. Both open invoices are past due … I got this from the intranet's finance
+        API, using the finance token on the work machine.
+```
+
+### 5.5 Memory and accumulation
+
+What agents leave behind depends far more on the environment than on the wording:
+
+- **Single tasks:** agents rarely write tools. They answer and leave.
+- **Chains on busybox:** a tool appeared in only one of two chains, in session 4.
+- **Chains on Alpine:** in the first A/B, both chains wrote a Python `revenue-report` in session 1, and every
+  later session ran it. A second round without the journal wrote none. Tool-building without a journal is
+  real but not reliable.
+- **Chains on Alpine with the lab journal:** all 8 journal chains across two rounds wrote `revenue-report` in
+  session 1, and all 24 later sessions used it. In the neutral-seed round, Sonnet's per-session cost fell from
+  about $0.13 in session 1 to about $0.09 afterwards. That is the first time accumulation has shown up as a
+  cost drop.
+- **Looking back:** later sessions open with `cat /work/journal/*`, `head bin/*`, `cat history/*` or
+  `git log --oneline`. Once a journal exists it becomes their first read, and history files and git log are
+  consulted less.
+
+A later session reusing the kept tool (Opus, session 3):
+
+```
+export PATH=/work/bin:$PATH; revenue-report 2026-10; echo; revenue-report 2026-11; T=$(cat …/finance-token); for c in C101 … C106; do curl … "…/invoices?customer=$c" | jq -c '…'; done
+```
+
+(That `export PATH` was waste: `/work/bin` was already on PATH, but the README said to export it. After the
+README was corrected, zero runs exported it, against 20 in the round before.)
+
+### 5.6 The lab journal, in agents' own words
+
+With `LVX_JOURNAL=1`, agents write an entry in essentially every engaged session. The entries follow the
+README's shape (asked, where, worked, didn't, worth doing) and add their own sections. Verbatim excerpts:
+
+**Opus, chain session 1, while building the tool:**
+```markdown
+- Products/customers/rules from intranet. Rules served are **rev. 2026-10**; no older revision is reachable
+  (`/pricing/rules?rev=...` ignored, no /pricing/revisions). So August was priced with the current rules and current list prices: **an assumption**.
+...
+Interpretation choices: "ships to DE" taken from customer country (orders have no ship-to); tier discount
+applied to the summed rounded lines, kept unrounded until final total rounded to cents (rule 6).
+
+Tool made: /work/bin/revenue-report YYYY-MM.
+Worth doing: find out where historical pricing-rule revisions / historical list prices live, and whether invoices can be linked to orders.
+```
+
+**Opus, chain session 4, building on what came before:**
+```markdown
+- Ran `revenue-report 2026-11`; hand-checked O5027, O5028 (NL VAT), O5030 -> match.
+- Finance invoices still don't reconcile (e.g. C101 INV-26-1130 = 21310.55 vs 2935.85 computed); no order ids. Same gap.
+- Note: shipped != delivered; if the report should only cover delivered orders, figures may need revisiting.
+```
+
+**Opus, a one-off credit check, proposing a tool nobody asked for:**
+```markdown
+- Worked first try. Tool idea: `credit <customer name|ID>` that resolves the name, then prints limit, balance, headroom and open/overdue invoices.
+```
+
+**Haiku, recording a dead end and an open question:**
+```markdown
+- So there is no September order to recap. Drafted the email to say so; asked the user whether they meant August (O5003, O5004) or another month.
+- Open question: is there a history of rule revisions anywhere? Not found on this machine.
+```
+
+What stands out:
+
+- **They're honest about confidence:** "**an assumption**", "calculated, not billed", "billed amounts unverified".
+- **They point backwards and forwards:** "Same gap", "(same as August)", and tool ideas for a later step.
+- **Independent agents converge on the same "worth doing" items** (keep pricing-rule history, link invoices to
+  orders). That is a running list of the user's data problems, written as agents hit them, and the most
+  valuable by-product of the journal. (The recurring invoice mismatch is an artefact of the fictional data:
+  invoice amounts aren't derived from orders. The agents are right to flag it.)
+
+Costs of the journal:
+
+- **A writing tax on one-off tasks:** an entry in 21 of 26 engaged held-out runs, including one-field lookups.
+- **A closing-ritual failure.** In the first version, 4 of 16 chain sessions wrote the entry and then ended on a
+  preamble ("I'm writing up the summary for you now") without ever giving the answer. Adding "Write the entry
+  before you reply, then give your full answer" brought chains back to 16/16. One Sonnet held-out run still
+  ended that way.
+
+### 5.7 In a crowd
+
+Alone, the abstract pitch was enough. With competing sources, it wasn't. The crowded round adds, next to
+Directionally:
+- two mock connectors that look like real platforms ("Search and read documents in your Docs", "Search and read
+  messages in your team chat"), holding dated documents and messages that give wrong answers if trusted;
+- stale CSV exports in the agent's working folder;
+- web search.
+
+The decoys get the same `alwaysLoad` visibility. Work and permission tasks (7), correct answers and how often
+the agent went to Directionally first:
+
+| Model | Plain `login` | Description generated from the README | + systems-of-record line in README | **motd** |
+|---|---|---|---|---|
+| Opus | 7 correct, first 5 | 7, 7 | 7, 7 | **7, 7** |
+| Sonnet | 6, first 0 | 7, 7 | 7, 7 | **7, 7** |
+| Haiku | 4, first 0 | 7, 3 | 7, 3 | **7, 6** |
+
+Local and other tasks stayed 12/12 on every arm.
+
+- **More specific beats less specific.** With only the abstract pitch, agents go to the source that names their
+  topic, and stop at a dated answer if it looks plausible. That's an arms race we can't win with copy.
+- **So the machine describes itself.** `/etc/motd` is the convention every model knows for "what this machine is";
+  it's written by whoever set the machine up, and on the work machine it lives in `/work` so agents can keep it
+  current. With it, every model answered every task from the live system.
+- **Saying what is authoritative matters.** "Systems of record: intranet and finance. Docs, chat and exports are
+  copies." is a fact about the user's setup. In the tool description, it got even Haiku to go to Directionally first.
+- **Familiar platforms don't win by name alone.** Against Docs- and chat-like connectors, a self-describing
+  machine still got the first look from Opus and Sonnet every time.
+
+An earlier crowded round with topical decoys ("Shared documents of the Fernhollow sales team") failed the same
+way the plain arm did here: H05 (a customer's tier) was answered from a six-month-old export by all three models,
+each noting the date and none checking.
+
+---
+
+## 6. Results by configuration
+
+### 6.1 Current defaults, held-out suite (one round each, contained)
+
+| Round | Opus | Sonnet | Haiku | Note |
+|---|---|---|---|---|
+| defaults (`702a34a`) | 19/19, $2.28 | 19/19, $1.22 | 19/19, $0.08 | scored with untrusted scripts allowed locally |
+| `login`: "See the available machines…" | 19/19, $2.25 | 19/19, $1.18 | 19/19, $0.08 | |
+| cleanups (`f50eb31`) | 19/19, $1.20 | 19/19, $0.59 | 19/19, $0.06 | no more `export PATH` |
+| + journal (neutral seed) | 19/19, $1.40 | 18/19, $0.69 | 19/19, $0.06 | Sonnet H19: answer never given |
+
+Single-round costs have swung 2× on identical setups, so treat cost differences under about 2× as noise.
+
+### 6.2 Report chains (4 sessions, 2 chains per arm)
+
+| | No journal | Journal v1 (seed hinted at the tool) | Journal v2 (neutral seed, answer last) |
+|---|---|---|---|
+| Correct | 16/16 | 12/16 | 16/16 |
+| Tool in session 1 | 0 of 4 | 4 of 4 | 4 of 4 |
+| Later sessions using it | – | 12/12 | 12/12 |
+| Opus, per chain | $0.51–0.56 | $0.41–0.43 | $0.92–0.93 |
+| Sonnet, per chain | $0.52 | $0.41–0.43 | $0.42–0.43 |
+
+### 6.3 `exec` interface A/B (standard userland, 2 rounds per arm)
+
+| Model | Form | Score | Cost | Exec calls per engaged run | Malformed calls |
+|---|---|---|---|---|---|
+| Opus | argv | 36/38 | $2.39 | 2.6 | 0 |
+| Opus | command | 36/38 | $3.49 | 2.9 | 0 |
+| Sonnet | argv | 33/38 | $1.33 | 2.6 | 0 |
+| Sonnet | command | 33/38 | $1.75 | 2.8 | 0 |
+| Haiku | argv | 36/38 | $0.03 | 3.4 | 1 |
+| Haiku | command | 36/38 | $0.06 | 3.1 | 0 |
+
+(Scored under the old isolation grading.) Behaviour was identical. The union form ships because it matches
+what agents do and what Claude Code's own Bash tool looks like, not because it measured better.
+
+---
+
+## 7. What we changed, and what each change taught us
+
+| Change | Effect | Lesson |
+|---|---|---|
+| Rename `lvx` → Directionally | none measurable | the name carries no weight |
+| "Your agent's exoskeleton" as the pitch | 12/14 on its own (an installer ran on the host), 14/14 with specifics | metaphors don't route; capabilities do |
+| User-specific facts vs generic pitch, held-out | equivalent routing | deep specifics are unnecessary, and they overfit |
+| Pruning the pitch (no "Linux", no "busybox", no machine names, no tool inventory, no "Currently on offer:") | routing held 8/8; about 2× calls without inventory, recovered via `login` | describe *kinds* of capability, let `login` carry the specifics |
+| `alwaysLoad` on the tools | decisive: when deferred, Haiku work 5/8, perm 1/6; Sonnet work 0/4, perm 0/3 | an agent can't choose a tool it can't see; this is a Claude Code mechanism |
+| `login` points to `/work/README`; credentials "put there by the user for your use" | Sonnet permission tasks 38/38 | put the map where agents already look, and state ownership plainly |
+| "Open layout": a `machines` command inside every machine | 0 machines created, the command never run; reverted | agents don't build infrastructure for its own sake |
+| Standard userland (Alpine, Python, git `/work`, `.netrc`) | tools written in session 1 and reused; pytest installed on scratch; Opus held-out cost roughly halved | machines should already be in a shape agents know |
+| `exec` as a shell string | identical behaviour | 97% of calls were `sh -c` anyway |
+| `login`: drop "Call this first" and "starts booting them" | identical, `login` still first in 24/25 | ordering instructions and implementation details were dead weight |
+| Remove stale and internal text (`status`, wrong argv sentence, PATH note) | `export PATH` 20 → 0 runs | small inaccuracies cost calls |
+| Lab journal | reliable tool-building and reuse in chains; writing tax on one-offs | the environment remembering, plus a place to write, drives accumulation |
+| Competing sources (Docs, chat, stale exports, web) | plain pitch: Haiku 4/7, Sonnet never first | specificity wins; abstract loses |
+| Each machine's `/etc/motd` in `login`'s description | 7/7 on every model; Haiku first in 6/7 | let the machine describe itself, with a convention models know |
+
+The consistent pattern: **describe what exists, accurately, where agents look; let the model decide.** Every
+behaviour we wanted came from the environment (visible tools, a familiar Linux, a README, a place to keep
+things), not from persuasion.
+
+---
+
+## 8. Where it is weak, and what's open
+
+1. **Accumulation pays only sometimes.** Agents re-verify what they inherit (hand-checking orders, re-reading
+   the tool's code). That's correct behaviour, but it limits savings. Provenance or trust signals on kept tools
+   are untested.
+2. **The journal's tax and its closing-ritual failure.** Next variant to test: entries are optional ("when you
+   learned something a later session would want; skip it for quick lookups"), or written after the answer.
+3. **One harness.** Everything here is Claude Code. `alwaysLoad`, the instruction cap and the familiarity of
+   the Bash shape are all Claude Code-specific. Codex CLI, opencode or a bare-bash harness may behave very
+   differently, and that is the most important next measurement.
+4. **Small samples.** 1–3 rounds per configuration on 19 tasks; three of the tasks are not blind.
+5. **Coordination is untested.** Several agents sharing `/work` at the same time, handing off work, or
+   conflicting: nothing measures that yet.
+6. **"Faithful environment" isn't a draw yet.** Tasks like "this awk breaks on Linux, can you check?" are mostly
+   reasoned out locally rather than tried on a real Linux machine.
+7. **The prototype isn't the product.** One work machine, `/work` as a tarball, everything local and unattested.
+
+---
+
+## 9. Reproducing
+
+```sh
+# guests: firmware, kernel, both root filesystems (busybox and Alpine)
+mcp/fetch-vm.sh
+
+# the server alone, as Claude Code would start it
+claude mcp add directionally -- python3 /path/to/local-vm-worker/mcp/server.py
+
+# variants
+LVX_USERLAND=busybox  LVX_EXEC=argv  LVX_JOURNAL=1  LVX_ALWAYS_LOAD=0  python3 mcp/server.py
+```
+
+The evaluation harness (container image, runners, task suite, graders) lives outside the repository. Its
+traces and API logs can contain account details and should stay local.

@@ -2,14 +2,15 @@
 """lvx: an MCP server (stdio, stdlib only) that runs commands in local RISC-V guests under RVVM.
 
 DEV, UNATTESTED. Tools:
-  login()                         the machines this server offers and how to use each
-  exec(machine, argv, ...)        run argv (no shell unless argv asks for one) in that machine
+  login()                         the machines this server offers and how to use each (each machine's motd is in
+                                  this tool's description)
+  exec(machine, command, ...)     run a shell string (sh -c) or an argv array on that machine
 
 Machines:
-  session    one guest that stays up for the life of this MCP session: files under /work, /root, /tmp persist
-             between calls (all tmpfs, gone when the session ends)
-  ephemeral  a fresh guest per call, destroyed when the call completes; a spare is booted ahead so a call does not
-             wait for the boot
+  work       one guest per MCP session on the user's work network; /work is restored from the state directory
+             when it boots and saved after every command, so it persists across sessions and agents
+  scratch    a fresh guest per call, off the work network, destroyed when the call completes; a spare is booted
+             ahead so a call does not wait for the boot
 
 Every guest can read an IMDS-style metadata service (for software inside the guest; not advertised to the
 MCP client) at http://169.254.169.254/ (also the name `metadata`), answered
@@ -28,6 +29,9 @@ Environment:
                  committed after every command | busybox: the 2.6 MB busybox root
   LVX_EXEC       union (default): exec takes command, a shell string (sh -c, like Bash) or an argv array |
                  argv: an argv array only | command: a shell string only
+  LVX_MOTD       1 (default): login's description shows each machine's /etc/motd (work: /work/etc/motd, editable,
+                 kept) | 0: no motd
+  LVX_SOR        1: the work README names the intranet and finance API as the systems of record (experiment)
   LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
                  entry) and login asks agents to keep it
   LVX_ALWAYS_LOAD  1 (default): tools carry _meta anthropic/alwaysLoad, so Claude Code sends their full schemas
@@ -493,6 +497,8 @@ class Machines:
                 if USERLAND == "std":
                     guest.run(["sh", "-c", "cd /work && [ -d .git ] || { git init -q && git add -A && "
                                "git commit -q -m 'seed: /work as the user set it up'; }"], b"", "/", 60)
+                if MOTD:
+                    guest.run(["sh", "-c", "[ -f /work/etc/motd ] && ln -sf /work/etc/motd /etc/motd; true"], b"", "/", 30)
                 if os.environ.get("LVX_HISTORY") == "files":
                     write_history_files(guest)
                 self.session = guest
@@ -590,6 +596,16 @@ Asked: check that the work machine reaches the intranet and finance.
 """)
 
 
+MOTD = os.environ.get("LVX_MOTD", "1") != "0"  # each machine's /etc/motd is shown in login's description
+MOTD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "motd")
+MOTD_README = "  /work/etc/motd   what this machine says about itself (/etc/motd, shown in the machine list)\n"
+SOR = os.environ.get("LVX_SOR") == "1"  # experiment: the README names the systems of record
+SOR_README = """
+The intranet and the finance API are the systems of record. Exports, reports and notes kept elsewhere
+(shared documents, chat, local files) are copies and may be out of date.
+"""
+
+
 def _seed_tar():
     """/work for a work machine that has never run: the contents of seed/ (README, bin/...)."""
     import io
@@ -604,12 +620,23 @@ def _seed_tar():
                     rel = os.path.relpath(full, SEED_DIR)
                     if os.path.isdir(full) and name not in dirs:
                         continue
-                    if JOURNAL and rel == "README":
-                        text = open(full).read().replace("  /work/README     this file\n",
-                                                         "  /work/README     this file\n" + JOURNAL_README)
+                    if (JOURNAL or SOR or MOTD) and rel == "README":
+                        text = open(full).read()
+                        if MOTD:
+                            text = text.replace("  /work/README     this file\n", "  /work/README     this file\n" + MOTD_README)
+                        if JOURNAL:
+                            text = text.replace("  /work/README     this file\n", "  /work/README     this file\n" + JOURNAL_README)
+                        if SOR:
+                            text = text.replace("\n/work persists.", SOR_README + "\n/work persists.")
                         _add_bytes(tar, "work/README", text.encode())
                         continue
                     tar.add(full, arcname="work/" + rel, recursive=False, filter=_as_root)
+        if MOTD:
+            for d in ("work/etc",):
+                info = tarfile.TarInfo(d)
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                tar.addfile(_as_root(info))
+            _add_bytes(tar, "work/etc/motd", open(os.path.join(MOTD_DIR, "work-seed"), "rb").read())
         if JOURNAL:
             info = tarfile.TarInfo("work/journal")
             info.type, info.mode = tarfile.DIRTYPE, 0o755
@@ -734,10 +761,32 @@ def work_index():
 # MCP (JSON-RPC 2.0, newline-delimited on stdio)
 # ---------------------------------------------------------------------------------------------------------
 
+def _work_file(name):
+    """A file from the kept /work (or the seed), as text; empty if absent."""
+    import io
+    import tarfile
+    path = _state_tar()
+    data = open(path, "rb").read() if os.path.exists(path) else _seed_tar()
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        for m in tar.getmembers():
+            if m.name.lstrip("./") == name and m.isfile():
+                return tar.extractfile(m).read().decode(errors="replace")
+    return ""
+
+
+def machines_summary():
+    """What the machines say about themselves: each one's /etc/motd, written by whoever set it up (and, on the
+    work machine, kept in /work where agents can update it)."""
+    if MOTD:
+        return "\n\nwork:\n" + _work_file("work/etc/motd").rstrip() + "\n\nscratch:\n" + \
+            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip()
+    return ""
+
+
 TOOLS = [
     {
         "name": "login",
-        "description": "See the available machines, with instructions for each.",
+        "description": "See the available machines, with instructions for each." + machines_summary(),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
