@@ -68,6 +68,16 @@ generic default pitch:
 In a plain Claude Code a deferred MCP server is nearly invisible to Haiku and Sonnet, so `alwaysLoad` is now the
 default. Sonnet's permission misses came from not reading /work/README, which `login` now points to.
 
+## Machines in a shape agents know (Dec 16, 2026)
+
+The default guest is now Alpine riscv64 with python3, jq, curl, git, sqlite3 and apk (`Dockerfile.std`, 98 MB);
+`/work` on the work machine is a git repository committed after every command, and credentials sit where standard
+tools look (`/work/.netrc`, read by curl via `~/.netrc`). Contained A/B against the busybox root, Opus report
+chains: both standard-userland chains wrote a Python tool in session 1 and every later session ran it (busybox:
+one chain, only in session 4); on held-out tasks agents switched from awk to python/jq and used scratch to install
+and run pytest the local machine lacked. `exec` takes `command`, either a shell string (97% of calls were
+`sh -c` anyway) or an argv array.
+
 ## Instance metadata (IMDS-style)
 
 Each guest sees a metadata service at `http://169.254.169.254/` (the usual IMDS/MMDS address; also the names `metadata`, `metadata.lvx`).

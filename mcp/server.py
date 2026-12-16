@@ -24,6 +24,10 @@ Environment:
   LVX_PITCH      instructions variant (default: the generic pitch, DEFAULT_PITCH); experiments: capability, descriptive,
                  ownership, facts, generic, minimal, stripped, workonly    LVX_RESULT  text: exec results as plain text
   LVX_NAME       server name used in the instructions (default Directionally)
+  LVX_USERLAND   std (default): Alpine riscv64 with python3, jq, curl, git, sqlite3, apk; /work is a git repository
+                 committed after every command | busybox: the 2.6 MB busybox root
+  LVX_EXEC       union (default): exec takes command, a shell string (sh -c, like Bash) or an argv array |
+                 argv: an argv array only | command: a shell string only
   LVX_ALWAYS_LOAD  1 (default): tools carry _meta anthropic/alwaysLoad, so Claude Code sends their full schemas
                  instead of deferring them behind tool search; 0: let the client defer them
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
@@ -60,7 +64,7 @@ MACHINES = {
     "scratch": ("A throwaway machine off the work network: fresh for every call, nothing of the user's in it, "
                 "destroyed afterwards. For running things you would not want to run on the user's computer or work machine."),
 }
-USERLAND = os.environ.get("LVX_USERLAND", "busybox")  # std: Alpine with python3, jq, curl, git, sqlite3, apk
+USERLAND = os.environ.get("LVX_USERLAND", "std")  # std: Alpine with python3, jq, curl, git, sqlite3, apk
 ROOTFS = os.environ.get("LVX_ROOTFS") or ("rootfs-std.erofs" if USERLAND == "std" else "rootfs.erofs")
 COMMON_STD = ("Both are riscv64 Alpine Linux: sh/bash, python3, jq, curl, git, sqlite3, coreutils; apk add installs "
               "more (it lasts until the machine stops; /work is what is kept). /work on the work machine is a git "
@@ -733,6 +737,10 @@ def tool_login(_args):
 
 def tool_exec(args):
     machine, argv = args.get("machine"), args.get("argv")
+    if argv is None and isinstance(args.get("command"), str) and args["command"].strip():
+        argv = ["sh", "-c", args["command"]]
+    elif argv is None and isinstance(args.get("command"), list):
+        argv = args["command"]
     if machine not in MACHINES:
         raise ValueError(f"unknown machine {machine!r}; call login for the list")
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
@@ -758,6 +766,44 @@ def tool_exec(args):
     finally:
         guest.close()
 
+
+EXEC_STYLE = os.environ.get("LVX_EXEC", "union")  # command: exec takes a shell string, like Claude Code's Bash tool
+if EXEC_STYLE == "command":
+    TOOLS = [t if t["name"] != "exec" else {
+        **t,
+        "description": "Run a shell command on a machine, like Bash: the string runs through sh -c, so pipes, "
+                       "&&, redirects, heredocs and $(...) work. Returns exit_code, stdout, stderr.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "machine": t["inputSchema"]["properties"]["machine"],
+                "command": {"type": "string", "description": "The shell command to run."},
+                "stdin": t["inputSchema"]["properties"]["stdin"],
+                "timeout_seconds": t["inputSchema"]["properties"]["timeout_seconds"],
+            },
+            "required": ["machine", "command"],
+            "additionalProperties": False,
+        }} for t in TOOLS]
+
+if EXEC_STYLE == "union":
+    TOOLS = [t if t["name"] != "exec" else {
+        **t,
+        "description": "Run a command on a machine. command is either a shell string (runs through sh -c, like "
+                       "Bash: pipes, &&, redirects, heredocs and $(...) work) or an argv array (run directly, no "
+                       "shell). Returns exit_code, stdout, stderr.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "machine": t["inputSchema"]["properties"]["machine"],
+                "command": {"anyOf": [{"type": "string"},
+                                      {"type": "array", "items": {"type": "string"}, "minItems": 1}],
+                            "description": "A shell command string, or an argv array."},
+                "stdin": t["inputSchema"]["properties"]["stdin"],
+                "timeout_seconds": t["inputSchema"]["properties"]["timeout_seconds"],
+            },
+            "required": ["machine", "command"],
+            "additionalProperties": False,
+        }} for t in TOOLS]
 
 HANDLERS = {"login": tool_login, "exec": tool_exec}
 _write_lock = threading.Lock()
