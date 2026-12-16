@@ -1,7 +1,7 @@
 #!/bin/sh
 # Guest init for the MCP prototype: a writable scratch layout over the read-only erofs root, the network as RVVM's
 # netmux expects it (192.168.0.100 behind 192.168.0.1; DNS is answered by the host), then the exec agent as pid 1.
-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH=/work/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev 2>/dev/null
 mkdir -p /dev/pts /dev/shm; mount -t devpts devpts /dev/pts 2>/dev/null; mount -t tmpfs tmpfs /dev/shm 2>/dev/null
 NOW=$(sed -n 's/.*now=\([0-9]*\).*/\1/p' /proc/cmdline); [ -n "$NOW" ] && date -s @$NOW >/dev/null

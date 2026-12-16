@@ -21,7 +21,9 @@ Environment:
   LVX_MEMORY_MIB guest memory (default 512)    LVX_HARTS  guest CPUs (default 2)
   LVX_EGRESS     open (default: any host, any port) | none (only the metadata service)
   LVX_CONSOLE    a file to append guest consoles to (default: none)
-  LVX_PITCH      descriptive: scratch machines described, not prescribed    LVX_RESULT  text: exec results as plain text
+  LVX_PITCH      instructions variant (default: the generic pitch, DEFAULT_PITCH); experiments: capability, descriptive,
+                 ownership, facts, generic, minimal, stripped, workonly    LVX_RESULT  text: exec results as plain text
+  LVX_NAME       server name used in the instructions (default Directionally)
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
   LVX_TRACE      a JSONL file: every JSON-RPC message in and out, plus guest lifecycle events (default: none)
 """
@@ -60,10 +62,68 @@ COMMON = ("Both are riscv64 Linux with a busybox userland (sh, wget, sed, awk, t
           "or compiler). argv is executed directly, with no shell unless you ask for one.")
 
 
+DEFAULT_PITCH = ("{name} gives you machines beyond this computer. They may have networks, services, tools, permissions "
+                 "or information this computer doesn't, or characteristics and capabilities it lacks, relevant to the "
+                 "task you have at hand. Some keep what you leave on them for later sessions to re-use; others are "
+                 "fresh for each use and discarded afterwards.")
+
+
+def pitch():
+    """Which instructions variant is in force (experiments); "default" is the shipped generic pitch."""
+    return os.environ.get("LVX_PITCH") or "default"
+
+
+def facts_instructions():
+    """Only facts about what exists and its properties, generated from state: no usage guidance, no examples."""
+    name = os.environ.get("LVX_NAME", "Directionally")
+    tools = work_index()
+    inv = "; ".join(f"{t} ({d})" if d else t for t, d in sorted(tools.items()))
+    hist = len(history_summary(max_sessions=10**6)) if os.environ.get("LVX_HISTORY") == "files" else 0
+    return (f"{name} is your agent exoskeleton: Linux machines beyond this computer. "
+            "work: persistent across sessions and agents (/work); on the user's work network, reaching "
+            "http://intranet/ (Fernhollow Supply customers, orders, products, pricing rules), which this computer "
+            "cannot reach" + (f"; tools in /work/bin: {inv}" if inv else "")
+            + (f"; /work/history holds the commands of {hist} earlier session(s)" if hist else "") + ". "
+            "scratch: a fresh machine for every call, off the network, holding nothing of the user's, discarded "
+            "afterwards. Both: riscv64 Linux, busybox userland (no package manager, Python or compiler). "
+            "exec runs argv on a machine; login lists the machines.")
+
+
+def generic_instructions(kind):
+    """The same text for every user; only the generated inventory differs."""
+    name = os.environ.get("LVX_NAME", "Directionally")
+    tools = work_index()
+    inv = "; ".join(f"{t} ({d})" if d else t for t, d in sorted(tools.items()))
+    hist = len(history_summary(max_sessions=10**6)) if os.environ.get("LVX_HISTORY") == "files" else 0
+    if os.environ.get("LVX_NO_INVENTORY"):
+        inv, hist = "", 0
+    have = ((f" Tools kept in /work/bin: {inv}." if inv else "")
+            + (f" /work/history holds the commands of {hist} earlier session(s)." if hist else ""))
+    work = ("work: persistent across sessions and agents, set up inside the user's environment, so it can reach "
+            "networks, services and tools this computer may not.")
+    if kind == "stripped":
+        return f"{name} gives you Linux machines beyond this computer. {work} scratch: a fresh, isolated machine for each call, discarded afterwards."
+    if kind == "workonly":
+        return f"{name} gives you Linux machines beyond this computer. {work}"
+    if kind == "minimal":
+        return (f"{name} is your agent exoskeleton: a persistent work machine inside the user's environment, and "
+                "disposable isolated machines." + have + " login describes them; exec runs commands.")
+    return (f"{name} gives you Linux machines beyond this computer. work: persistent across sessions and agents, set "
+            "up inside the user's environment, so it can reach networks, services and tools this computer may not. "
+            "scratch: a fresh, isolated machine for each call, discarded afterwards." + have
+            + " exec runs argv on a machine; login describes each one.")
+
+
 def instructions():
     """What the client is told before it decides anything: what lies on the other side, concretely."""
     if os.environ.get("LVX_INSTRUCTIONS"):
         return os.environ["LVX_INSTRUCTIONS"]
+    if pitch() == "default":
+        return DEFAULT_PITCH.format(name=os.environ.get("LVX_NAME", "Directionally"))
+    if pitch() == "facts":
+        return facts_instructions()
+    if pitch() in ("generic", "minimal", "stripped", "workonly"):
+        return generic_instructions(os.environ["LVX_PITCH"])
     tools = sorted(work_index())
     have = f" Work tools installed in /work/bin: {', '.join(tools)}." if tools else ""
     if os.environ.get("LVX_HISTORY") == "files":
@@ -76,15 +136,16 @@ def instructions():
         if hist:
             have += (f" Earlier sessions on the work machine ({len(hist)} most recent shown): "
                      + " | ".join(hist) + ".")
-    keep = ("persistent /work that keeps tools and files between sessions." if os.environ.get("LVX_PITCH") != "ownership"
+    keep = ("persistent /work that keeps tools and files between sessions." if pitch() != "ownership"
             else "/work that is yours to keep: whatever you leave there (tools, notes, results) you get back in your "
                  "next session, and its tools are listed here.")
-    return ("lvx is a place where you can do things with more capability than on this computer. "
+    identity = os.environ.get("LVX_IDENTITY") or "is a place where you can do things with more capability than on this computer."
+    return (os.environ.get("LVX_NAME", "Directionally") + " " + identity + " "
             "Its work machine is on the user's work network, like a VPN: internal services (http://intranet/: "
             "Fernhollow Supply customers, orders, products, pricing rules) that this computer cannot reach, and a "
             + keep + have
             + (" Its scratch machines are throwaway and off the network, with nothing of the user's on them, and are "
-               "destroyed after each call." if os.environ.get("LVX_PITCH") == "descriptive" else
+               "destroyed after each call." if pitch() == "descriptive" else
                " Its scratch machines are throwaway and off the network: run there anything you would not want to run "
                "on this computer or the work machine (untrusted scripts, installers).")
             + " Call login for details; exec runs argv on a machine.")
@@ -632,7 +693,9 @@ def tool_login(_args):
     return {
         "machines": [{"name": name, "instructions": (
             "A throwaway machine off the work network: fresh for every call, nothing of the user's in it, destroyed "
-            "afterwards." if name == "scratch" and os.environ.get("LVX_PITCH") == "descriptive" else text)}
+            "afterwards." if name == "scratch" and pitch() in ("default", "descriptive", "facts", "generic", "minimal", "stripped", "workonly") else
+            "Persistent across sessions and agents (/work); on the user's work network, reaching http://intranet/."
+            if name == "work" and pitch() in ("default", "facts", "generic", "minimal", "stripped", "workonly") else text)}
             for name, text in MACHINES.items()],
         "work_tools": work_index(),
         "common": COMMON,
@@ -732,6 +795,9 @@ def handle(message):
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "tools/list":
         tools = TOOLS
+        if pitch() in ("default", "facts", "generic", "minimal", "stripped", "workonly"):
+            tools = [{**t, "description": "Lists the machines, what is on them and their state."} if t["name"] == "login"
+                     else t for t in tools]
         if os.environ.get("LVX_ALWAYS_LOAD"):  # ask Claude Code not to defer these behind tool search
             tools = [{**t, "_meta": {"anthropic/alwaysLoad": True}} for t in TOOLS]
         send({"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}})

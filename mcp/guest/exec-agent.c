@@ -118,7 +118,7 @@ static void handle(int conn) {
             dprintf(pexec[1], "chdir %s: %s", cwd, strerror(errno));
             _exit(127);
         }
-        char *envp[] = {"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root",
+        char *envp[] = {"PATH=/work/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root",
                         "TERM=dumb", "LANG=C.UTF-8", NULL};
         execvpe(argv[0], argv, envp);
         dprintf(pexec[1], "exec %s: %s", argv[0], strerror(errno));
