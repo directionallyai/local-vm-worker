@@ -1,0 +1,16 @@
+#!/bin/sh
+# Guest init for the MCP prototype: a writable scratch layout over the read-only erofs root, the network as RVVM's
+# netmux expects it (192.168.0.100 behind 192.168.0.1; DNS is answered by the host), then the exec agent as pid 1.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm; mount -t devpts devpts /dev/pts 2>/dev/null; mount -t tmpfs tmpfs /dev/shm 2>/dev/null
+NOW=$(sed -n 's/.*now=\([0-9]*\).*/\1/p' /proc/cmdline); [ -n "$NOW" ] && date -s @$NOW >/dev/null
+for d in /tmp /run /root /home /var /work; do mount -t tmpfs -o mode=0755 tmpfs $d; done
+chmod 1777 /tmp; mkdir -p /var/tmp /var/log; chmod 1777 /var/tmp
+touch /run/resolv.conf; mount -o bind /run/resolv.conf /etc/resolv.conf; echo 'nameserver 1.1.1.1' > /etc/resolv.conf
+ip link set dev lo up; ip link set dev eth0 up
+ip addr add 192.168.0.100/24 dev eth0; ip route add default via 192.168.0.1 dev eth0
+hostname lvx
+echo "[lvx] $(cut -c1-60 /proc/version)"
+cd /work
+exec /usr/sbin/lvx-agent
