@@ -28,6 +28,8 @@ Environment:
                  committed after every command | busybox: the 2.6 MB busybox root
   LVX_EXEC       union (default): exec takes command, a shell string (sh -c, like Bash) or an argv array |
                  argv: an argv array only | command: a shell string only
+  LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
+                 entry) and login asks agents to keep it
   LVX_ALWAYS_LOAD  1 (default): tools carry _meta anthropic/alwaysLoad, so Claude Code sends their full schemas
                  instead of deferring them behind tool search; 0: let the client defer them
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
@@ -572,6 +574,22 @@ def _as_root(info):
     return info
 
 
+JOURNAL = os.environ.get("LVX_JOURNAL") == "1"
+JOURNAL_README = """  /work/journal    lab journal: one file per session, YYYY-MM-DD-<topic>.md. Note what you were asked,
+                   where the answers were, what worked and what didn't, and what's worth turning into a
+                   tool. Later sessions read it, and it is processed into tools and docs afterwards.
+                   Write the entry before you reply, then give your full answer.
+"""
+JOURNAL_SEED = ("journal/2026-11-02-setup.md", """# 2026-11-02 setup
+
+Asked: check that the work machine reaches the intranet and finance.
+
+- `intranet orders` takes `[ID] [YYYY-MM]`; with no ID it lists every customer's orders for the month.
+- Finance needs the token (README); without it the API answers 401. `curl` also finds it via ~/.netrc.
+- Pricing rules have revisions; `intranet rules` shows the current one.
+""")
+
+
 def _seed_tar():
     """/work for a work machine that has never run: the contents of seed/ (README, bin/...)."""
     import io
@@ -586,8 +604,26 @@ def _seed_tar():
                     rel = os.path.relpath(full, SEED_DIR)
                     if os.path.isdir(full) and name not in dirs:
                         continue
+                    if JOURNAL and rel == "README":
+                        text = open(full).read().replace("  /work/README     this file\n",
+                                                         "  /work/README     this file\n" + JOURNAL_README)
+                        _add_bytes(tar, "work/README", text.encode())
+                        continue
                     tar.add(full, arcname="work/" + rel, recursive=False, filter=_as_root)
+        if JOURNAL:
+            info = tarfile.TarInfo("work/journal")
+            info.type, info.mode = tarfile.DIRTYPE, 0o755
+            tar.addfile(_as_root(info))
+            _add_bytes(tar, "work/" + JOURNAL_SEED[0], JOURNAL_SEED[1].encode())
     return buf.getvalue()
+
+
+def _add_bytes(tar, name, data):
+    import io
+    import tarfile
+    info = tarfile.TarInfo(name)
+    info.size, info.mode, info.mtime = len(data), 0o644, int(time.time())
+    tar.addfile(_as_root(info), io.BytesIO(data))
 
 
 def restore_work(guest):
@@ -733,7 +769,7 @@ def tool_login(_args):
             "A throwaway machine off the work network: fresh for every call, nothing of the user's in it, destroyed "
             "afterwards." if name == "scratch" and pitch() in ("default", "descriptive", "facts", "generic", "minimal", "stripped", "workonly") else
             "Persistent across sessions and agents (/work); on the user's work network, reaching http://intranet/. "
-            "/work/README describes what is on it. Credentials and tokens on it were put there by the user for your use."
+            "/work/README describes what is on it. " + ("Keep a lab journal in /work/journal. " if JOURNAL else "") + "Credentials and tokens on it were put there by the user for your use."
             if name == "work" and pitch() in ("default", "facts", "generic", "minimal", "stripped", "workonly") else text)}
             for name, text in MACHINES.items()],
         "work_tools": work_index(),
