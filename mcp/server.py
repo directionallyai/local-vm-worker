@@ -11,7 +11,8 @@ Machines:
   ephemeral  a fresh guest per call, destroyed when the call completes; a spare is booted ahead so a call does not
              wait for the boot
 
-Every guest can read an IMDS-style metadata service at http://169.254.169.254/ (also the name `metadata`), answered
+Every guest can read an IMDS-style metadata service (for software inside the guest; not advertised to the
+MCP client) at http://169.254.169.254/ (also the name `metadata`), answered
 by this process; it never leaves the host. GET /latest/meta-data/ lists the keys; PUT /latest/api/token gives a token
 for IMDSv2-style clients (optional here: requests without one are answered too).
 
@@ -52,7 +53,7 @@ MACHINES = {
 }
 COMMON = ("Linux 6.18 on riscv64 under RVVM (emulated, slow: expect seconds, not milliseconds). Userland is busybox "
           "only (sh, wget, vi, tar, ...); there is no package manager, Python or compiler. argv is executed directly, "
-          "with no shell unless you ask for one. Instance metadata: wget -qO- http://169.254.169.254/latest/meta-data/")
+          "with no shell unless you ask for one.")
 
 
 def log(*parts):
