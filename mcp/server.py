@@ -480,7 +480,11 @@ class Machines:
                 if self.session is not None:
                     self.session.close()
                 guest = Guest("work")
-                restore_work(guest)
+                try:
+                    restore_work(guest)
+                except BaseException:
+                    guest.close()
+                    raise
                 if os.environ.get("LVX_HISTORY") == "files":
                     write_history_files(guest)
                 self.session = guest
@@ -575,11 +579,18 @@ def _seed_tar():
 
 
 def restore_work(guest):
+    """Put the kept /work (or the seed, the first time) on a fresh work machine; a failure is an error, never an
+    empty /work handed out as if it were the real one."""
     path = _state_tar()
-    data = open(path, "rb").read() if os.path.exists(path) else _seed_tar()
+    try:
+        data = open(path, "rb").read() if os.path.exists(path) else _seed_tar()
+    except OSError as exc:
+        raise netmux.VMError(f"the work machine's /work could not be read: {exc}") from exc
     result, _, err = guest.run(["tar", "-xf", "-", "-C", "/"], data, "/", 120)
     if result.get("exit_code") != 0:
         log("restoring /work failed:", result, err[-300:])
+        raise netmux.VMError("the work machine's /work could not be restored: "
+                             + (result.get("error") or err[-300:].decode(errors="replace")))
     trace("guest", {"event": "restore", "bytes": len(data), "from": "state" if os.path.exists(path) else "seed"})
 
 
