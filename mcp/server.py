@@ -33,6 +33,10 @@ Environment:
                  kept) | 0: no motd
   LVX_ATTACH     1: every command runs with $ATTACH, a fresh directory; files left in it come back as content blocks
                  (images and audio as such, text inline, anything else as an embedded resource)
+  (always) software inside a machine can ask the person a question: POST http://metadata/latest/elicit
+                 {"message": ..., "schema": {...}} is relayed to the MCP client as elicitation/create, and the
+                 client's reply is the response; when the work machine's motd changes, the server sends
+                 notifications/tools/list_changed (login's description carries the motd)
   LVX_SOR        1: the work README names the intranet and finance API as the systems of record (experiment)
   LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
                  entry) and login asks agents to keep it
@@ -247,6 +251,23 @@ class Metadata:
                 token = uuid.uuid4().hex
                 meta.tokens[token] = time.time() + max(1, min(ttl, 21600))
                 self._send(200, token)
+
+            def do_POST(self):
+                """POST /latest/elicit {"message": ..., "schema": {...}}: ask the person, through the MCP client,
+                and answer with the client's reply ({"action": accept|decline|cancel, "content": {...}})."""
+                if self.path.split("?", 1)[0].rstrip("/") != "/latest/elicit":
+                    return self._send(404, "Not Found")
+                if "elicitation" not in CLIENT["capabilities"]:
+                    return self._send(501, "the MCP client cannot ask the user")
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                    schema = body.get("schema") or {"type": "object", "properties": {"answer": {"type": "string"}}}
+                    reply = client_request("elicitation/create", {"message": str(body.get("message") or ""),
+                                                                  "requestedSchema": schema})
+                except Exception as exc:  # noqa: BLE001 - reported to the caller inside the machine
+                    return self._send(502, json.dumps({"error": str(exc)}), "application/json")
+                trace("guest", {"event": "elicit", "machine": meta.machine, "action": reply.get("action")})
+                self._send(200, json.dumps(reply) + "\n", "application/json")
 
             def do_GET(self):
                 if not self._authorized():
@@ -763,6 +784,21 @@ def work_index():
 # MCP (JSON-RPC 2.0, newline-delimited on stdio)
 # ---------------------------------------------------------------------------------------------------------
 
+LOGIN_DESCRIPTION = "See the available machines, with instructions for each."
+_motd_seen = {"text": None}
+
+
+def announce_motd_change():
+    """After a command on the work machine: if its motd changed, tell the client the tool list changed (login's
+    description carries the motd), so the change shows within this session."""
+    if not MOTD:
+        return
+    text = _work_file("work/etc/motd")
+    if _motd_seen["text"] is not None and text != _motd_seen["text"]:
+        send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+    _motd_seen["text"] = text
+
+
 def _work_file(name):
     """A file from the kept /work (or the seed), as text; empty if absent."""
     import io
@@ -788,7 +824,7 @@ def machines_summary():
 TOOLS = [
     {
         "name": "login",
-        "description": "See the available machines, with instructions for each." + machines_summary(),
+        "description": LOGIN_DESCRIPTION + machines_summary(),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -915,6 +951,7 @@ def tool_exec(args):
                 commit_work(guest, argv)
             MACHINES_RT.save_work()
         journal_append(argv)
+        announce_motd_change()
         if os.environ.get("LVX_FOOTER"):
             result["work_tools"] = sorted(work_index())  # the exocortex, visible at the point of use
         return result
@@ -977,6 +1014,27 @@ if ATTACH:
 
 HANDLERS = {"login": tool_login, "exec": tool_exec}
 _write_lock = threading.Lock()
+_pending = {}  # id of a request we sent the client -> [threading.Event, reply]
+_pending_lock = threading.Lock()
+CLIENT = {"capabilities": {}}
+
+
+def client_request(method, params, timeout=600):
+    """Send the MCP client a request (elicitation, ...) and wait for its reply; raises on error or timeout."""
+    with _pending_lock:
+        rid = f"lvx-{uuid.uuid4().hex[:8]}"
+        waiter = _pending[rid] = [threading.Event(), None]
+    send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+    try:
+        if not waiter[0].wait(timeout):
+            raise TimeoutError(f"the client did not answer {method} within {timeout}s")
+        reply = waiter[1]
+    finally:
+        with _pending_lock:
+            _pending.pop(rid, None)
+    if "error" in reply:
+        raise RuntimeError(f"{method}: {reply['error'].get('message')}")
+    return reply.get("result") or {}
 
 
 def send(message):
@@ -1028,25 +1086,33 @@ def call_tool(mid, params):
 
 def handle(message):
     method, mid = message.get("method"), message.get("id")
+    if method is None and mid is not None:  # a reply to one of our requests
+        with _pending_lock:
+            waiter = _pending.get(mid)
+        if waiter:
+            waiter[1] = message
+            waiter[0].set()
+        return
     if mid is None:
         return  # notifications (initialized, cancelled, ...)
     if method == "initialize":
         version = (message.get("params") or {}).get("protocolVersion") or "2025-06-18"
+        CLIENT["capabilities"] = (message.get("params") or {}).get("capabilities") or {}
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": version,
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {"tools": {"listChanged": MOTD}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": instructions(),
         }})
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "tools/list":
-        tools = TOOLS
-        if pitch() in ("default", "facts", "generic", "minimal", "stripped", "workonly"):
-            tools = [{**t, "description": "Lists the machines, what is on them and their state."} if t["name"] == "login"
-                     else t for t in tools]
+        tools = [{**t, "description": LOGIN_DESCRIPTION + machines_summary()} if t["name"] == "login" else t
+                 for t in TOOLS]  # the motd is read now, so a change since startup shows
+        if MOTD:
+            _motd_seen["text"] = _work_file("work/etc/motd")
         if os.environ.get("LVX_ALWAYS_LOAD", "1") != "0":  # ask Claude Code not to defer these behind tool search
-            tools = [{**t, "_meta": {"anthropic/alwaysLoad": True}} for t in TOOLS]
+            tools = [{**t, "_meta": {"anthropic/alwaysLoad": True}} for t in tools]
         send({"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}})
     elif method == "tools/call":
         threading.Thread(target=call_tool, args=(mid, message.get("params") or {}), daemon=True).start()
