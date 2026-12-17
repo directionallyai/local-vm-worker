@@ -54,6 +54,8 @@ Environment:
   LVX_WALLET     1 (with LVX_EXEC_BUDGET): the login text shows a wallet, "Wallet: $1.13 of $1.20 left today;
                  commands cost $0.02 per machine-minute", rendered at each tools/list; results carry wallet_left_usd,
                  which goes negative when overspent (nothing is refused) (experiment)
+  LVX_WALLET_CURRENCY  USD (default), USDC, BTC or SATS: the wallet, prices, budget and result fields in that
+                 currency; BTC and sats at LVX_BTC_USD (default 100000), which agents are not told (experiment)
   LVX_METER_RESULT  1: every exec result carries "usage": "<used> of <budget> machine-minutes used today" (experiment)
   With LVX_METER=1, the progress line also ends with today's usage ("· 8.1 of 60 min today"); the model never sees it.
   LVX_JOBS       1 (default): exec takes background:true (returns a job id at once), a jobs tool lists and waits for
@@ -645,6 +647,27 @@ EXEC_BUDGET = METER and os.environ.get("LVX_EXEC_BUDGET") == "1"
 PRICE_PER_MIN = float(os.environ.get("LVX_PRICE_PER_MIN") or 0.02)  # USD per machine-minute
 BUDGET_USD = float(os.environ.get("LVX_BUDGET_USD") or 1.20)  # per day
 WALLET = EXEC_BUDGET and os.environ.get("LVX_WALLET") == "1"  # the daily budget, shown as a wallet with its balance
+# The wallet's currency: USD, USDC or BTC. Prices stay in USD inside; BTC converts at LVX_BTC_USD (not shown to agents).
+CURRENCY = (os.environ.get("LVX_WALLET_CURRENCY") or "USD").upper() if WALLET else "USD"
+UNITS_PER_USD = (1 / float(os.environ.get("LVX_BTC_USD") or 100000) * (1e8 if CURRENCY == "SATS" else 1)
+                 if CURRENCY in ("BTC", "SATS") else 1.0)
+
+
+def money(usd, fixed=None):
+    """An amount in the wallet's currency, as text."""
+    v = usd * UNITS_PER_USD
+    if CURRENCY == "BTC":
+        return f"{v:.8f} BTC"
+    if CURRENCY == "SATS":
+        return f"{v:g} sats" if fixed is None else f"{v:.1f} sats"
+    if CURRENCY == "USDC":
+        return f"{v:.2f} USDC" if fixed is None else f"{v:.{fixed}f} USDC"
+    return f"${v:.2f}" if fixed is None else f"${v:.{fixed}f}"
+
+
+def money_value(usd):
+    """An amount in the wallet's currency, as a number for results."""
+    return round(usd * UNITS_PER_USD, 8 if CURRENCY == "BTC" else 1 if CURRENCY == "SATS" else 4)
 METER_RESULT = METER and os.environ.get("LVX_METER_RESULT") == "1"
 METER_MOTD = (os.environ.get("LVX_METER_TEXT") or "  meter          resource usage and today's budget").rstrip("\n") + "\n"
 METER_SCRIPT = r"""#!/bin/sh
@@ -726,9 +749,9 @@ def spent_today_usd():
 
 def wallet_line():
     left = BUDGET_USD - spent_today_usd()
-    return (f"Wallet: ${left:.2f} of ${BUDGET_USD:.2f} left today" if left >= 0 else
-            f"Wallet: overdrawn by ${-left:.2f} (${BUDGET_USD:.2f} a day)") + \
-        f"; commands cost ${PRICE_PER_MIN:.2f} per machine-minute. " + (os.environ.get("LVX_METER_TEXT") or "")
+    return (f"Wallet: {money(left)} of {money(BUDGET_USD)} left today" if left >= 0 else
+            f"Wallet: overdrawn by {money(-left)} ({money(BUDGET_USD)} a day)") + \
+        f"; commands cost {money(PRICE_PER_MIN)} per machine-minute. " + (os.environ.get("LVX_METER_TEXT") or "")
 
 
 def meter_text(machine):
@@ -1090,10 +1113,13 @@ _work_save_lock = threading.Lock()
 
 def _budget_fields(result, budget, capped):
     cost = round(float(result.get("seconds") or 0) / 60 * PRICE_PER_MIN, 4)
-    out = {"cost_usd": cost, **({"wallet_left_usd": round(BUDGET_USD - spent_today_usd(), 3)} if WALLET else
-                                {"left_today_usd": round(max(0.0, BUDGET_USD - spent_today_usd()), 2)})}
+    cur = CURRENCY.lower()
+    out = ({f"cost_{cur}": money_value(cost), f"wallet_left_{cur}": money_value(BUDGET_USD - spent_today_usd())}
+           if WALLET else {"cost_usd": cost, "left_today_usd": round(max(0.0, BUDGET_USD - spent_today_usd()), 2)})
     if capped and result.get("timed_out"):
-        out["stopped"] = f"its budget of ${budget:g} ran out"
+        v = budget * UNITS_PER_USD
+        out["stopped"] = "its budget of " + (f"{v:.8f} BTC" if CURRENCY == "BTC" else f"{v:g} USDC" if CURRENCY == "USDC" else (f"{v:g} sat" if v == 1 else f"{v:g} sats") if CURRENCY == "SATS"
+                                             else f"${v:g}") + " ran out"
     return out
 
 
@@ -1108,7 +1134,7 @@ def tool_exec(args):
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
         raise ValueError("argv must be a non-empty array of strings")
     timeout = float(args.get("timeout_seconds") or DEFAULT_TIMEOUT)
-    budget = float(args["budget"]) if EXEC_BUDGET and args.get("budget") is not None else None
+    budget = float(args["budget"]) / UNITS_PER_USD if EXEC_BUDGET and args.get("budget") is not None else None  # in USD
     capped = False  # whether the budget, not timeout_seconds, sets the limit
     if budget is not None:  # the command is stopped when its budget runs out
         allowed = max(1.0, budget / PRICE_PER_MIN * 60)
@@ -1306,7 +1332,7 @@ if EXEC_BUDGET:
     TOOLS = [t if t["name"] != "exec" else {
         **t, "inputSchema": {**t["inputSchema"], "properties": {**t["inputSchema"]["properties"], "budget": {
             "type": "number", "exclusiveMinimum": 0,
-            "description": f"The most this command may spend, in USD (${PRICE_PER_MIN:g} per minute it runs); "
+            "description": f"The most this command may spend, in {'sats' if CURRENCY == 'SATS' else CURRENCY} ({money(PRICE_PER_MIN)} per minute it runs); "
                            "it is stopped when that runs out."}}}}
         for t in TOOLS]
 if BUDGET_TOOL:

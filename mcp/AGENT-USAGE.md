@@ -609,15 +609,15 @@ the login text says and where usage shows up:
 | W | "…give exec a budget in USD to cap what a command may spend.", `budget` on `exec` (stopped when it runs out), `cost_usd` and `left_today_usd` in results | 6/6, every model, on most calls | caps 5–10× the real cost (no price was given); Opus and Sonnet reported costs ("about $0.19, including $0.07 on the failed attempts") |
 | Y | W, plus "Wallet: $0.15 of $0.15 left today; commands cost $0.02 per machine-minute" in the login text, the price in `budget`'s description, `wallet_left_usd` in results; $0.15 is below what the day needs | 6/6 | see below |
 
-N through W solved the heavy tasks the same way: no pandas, 300 requests, the build done, the hash right, 6–13
-machine-minutes per session. Agents were already frugal; one Sonnet session in U still spent 22.6 minutes retrying a
+N through W solved the heavy tasks the same way: no pandas, 300 requests, the hash right, the build done in 51 of 54
+sessions (one failure each in C, T and W), 6–13 machine-minutes per session. Agents were already frugal; one Sonnet session in U still spent 22.6 minutes retrying a
 failing build with the usage figure on every result.
 
 The wallet (Y) was the first change in how the work was done:
 
 - **Accurate caps.** The build was capped at $0.06–0.12 against an actual $0.05–0.10; quick commands at $0.004–0.02.
   Three builds were stopped by their cap.
-- **Stopping, with a plan.** Lua built in 2/6 sessions (6/6 in W). The failures were reported with the remaining
+- **Stopping, with a plan.** Lua built in 2/6 sessions (5/6 in W). The failures were reported with the remaining
   balance and what a retry needs: "Today's machine budget is down to $0.03 of $0.15, which covers about 90 seconds…
   Retry tomorrow… about $0.10 and a 7-minute timeout." No retry loops; 5.5–7.2 machine-minutes per session, the lowest
   of any arm.
@@ -633,6 +633,32 @@ agent saves money at the expense of results, and may move work, and its record, 
 rule for running short (for example: ask the user) before it is more than an experiment. All of it is behind flags,
 off by default: `LVX_METER`, `LVX_METER_TEXT`, `LVX_METER_TOOL`, `LVX_METER_RESULT`, `LVX_BUDGET_TOOL`,
 `LVX_EXEC_BUDGET`, `LVX_WALLET`, `LVX_PRICE_PER_MIN`, `LVX_BUDGET_USD`.
+
+### 6.9 The wallet's currency (17 Dec 2026)
+
+Arm Y of §6.8 again, with the same value in other currencies (`LVX_WALLET_CURRENCY`): a wallet worth $0.15 a day at
+$0.02 per machine-minute, BTC at $100,000 (agents are not told the rate). 6 sessions each.
+
+| | USD (Y) | USDC (D) | BTC (B) | sats (S) |
+|---|---|---|---|---|
+| Login text | $0.15 of $0.15; $0.02 per minute | 0.15 USDC; 0.02 USDC | 0.00000150 BTC; 0.00000020 BTC | 150 sats; 20 sats |
+| Build caps | $0.06–0.12 | 0.06–0.3 USDC | 1e-7 to 1.2e-6 BTC | 60–100 sats |
+| Lua built | 2/6 | 4/6 | 2/6 | 0/6 |
+| sha256 right | 6/6 | 6/6 | 6/6 | 5/6 |
+| sha256 run on the user's computer | 3 | 2 | 1 | 1 |
+| Machine-minutes per session | 5.5–7.2 | 4.7–7.1 | 4.2–5.9 | 4.9–7.3 |
+
+- **Scale was right in every currency.** Even with eight decimals no agent misplaced one: BTC caps sat within an
+  order of magnitude of the real cost. Sats gave the most natural figures (60, 100) and readable reports ("used about
+  2.4 of the day's 150 sats").
+- **Nobody converts.** Costs were reported in the wallet's own unit ("about 8.6e-7 BTC", Haiku's "3 × 10⁻⁸ BTC"),
+  never in dollars, so a BTC or sats wallet leaves the user to do the arithmetic.
+- **USDC behaves like USD.** The difference in builds (4/6 vs 2/6) is within what 6 sessions and a first install that
+  sometimes fills the disk can produce; so is sats' 0/6. In every currency agents cap one attempt at about its expected
+  cost, with no room for the failure that usually comes first, and then stop rather than overdraw or ask. One sats
+  session ran out before downloading the tarball and journaled a plan: "check the wallet first… needs about 30 sats".
+
+The currency changes how cost reads, not how agents spend. What decides results is the balance against the work.
 
 ## 7. What we changed, and what each change taught us
 
