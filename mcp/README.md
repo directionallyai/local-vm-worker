@@ -17,7 +17,8 @@ and in tool names (`mcp__directionally__exec`), which is where the user sees tha
 | Tool | |
 |---|---|
 | `login()` | Lists the machines and instructions for each; starts booting them. |
-| `exec(machine, argv, stdin?, cwd?, timeout_seconds?)` | Runs `argv` directly (no shell unless asked: `["sh","-c",…]`). Returns `exit_code`, `stdout`, `stderr`, `timed_out`, `error`, `instance_id`. |
+| `exec(machine, command, stdin?, timeout_seconds?, background?)` | `command` is a shell string (`sh -c`) or an argv array. Returns `exit_code`, `stdout`, `stderr`, `timed_out`, `error`. With `background: true` it returns `{job, status: "running"}` at once and the command keeps running (default timeout 1 h). |
+| `jobs(job?, wait_seconds?)` | Background jobs: machine, command, status (`running`, `completed`, `failed`), exit code, last 4 KB of stdout/stderr. With `job`, one job; with `wait_seconds`, waits up to that long for it to finish. |
 
 ## Machines
 

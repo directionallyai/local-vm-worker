@@ -40,6 +40,8 @@ Environment:
   LVX_SOR        1: the work README names the intranet and finance API as the systems of record (experiment)
   LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
                  entry); the server instructions and login ask agents to keep it
+  LVX_JOBS       1 (default): exec takes background:true (returns a job id at once), a jobs tool lists and waits for
+                 them; 0: neither
   LVX_ALWAYS_LOAD  1 (default): tools carry _meta anthropic/alwaysLoad, so Claude Code sends their full schemas
                  instead of deferring them behind tool search; 0: let the client defer them
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
@@ -929,6 +931,9 @@ def _collect_attach(guest, d):
     return blocks, listing
 
 
+_work_save_lock = threading.Lock()
+
+
 def tool_exec(args):
     machine, argv = args.get("machine"), args.get("argv")
     if argv is None and isinstance(args.get("command"), str) and args["command"].strip():
@@ -952,9 +957,10 @@ def tool_exec(args):
                 if listing:
                     result["attachments"] = listing
         finally:
-            if USERLAND == "std":
-                commit_work(guest, argv)
-            MACHINES_RT.save_work()
+            with _work_save_lock:
+                if USERLAND == "std":
+                    commit_work(guest, argv)
+                MACHINES_RT.save_work()
         journal_append(argv)
         announce_motd_change()
         if os.environ.get("LVX_FOOTER"):
@@ -1017,7 +1023,94 @@ if ATTACH:
              "shortcut comes back as a link)."}
              for t in TOOLS]
 
-HANDLERS = {"login": tool_login, "exec": tool_exec}
+JOBS_ON = os.environ.get("LVX_JOBS", "1") != "0"
+JOB_TAIL = 4000
+_jobs, _jobs_lock, _job_seq = {}, threading.Lock(), [0]
+
+
+def _iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def _job_view(job):
+    """A job as login lists it: what ran where, its state, and the end of its output."""
+    view = {"job": job["id"], "machine": job["machine"], "command": job["command"][:200], "status": job["status"],
+            "started": _iso(job["created"]), "seconds": round((job["ended"] or time.time()) - job["created"], 1)}
+    r = job.get("result")
+    if r:
+        view["exit_code"] = r.get("exit_code")
+        for k in ("stdout", "stderr"):
+            if r.get(k):
+                view[k] = ("…" if len(r[k]) > JOB_TAIL else "") + r[k][-JOB_TAIL:]
+        if r.get("error"):
+            view["error"] = r["error"]
+    return view
+
+
+def start_job(args):
+    """Run an exec in a thread; returns the job."""
+    with _jobs_lock:
+        _job_seq[0] += 1
+        jid = f"job-{_job_seq[0]}"
+        now = time.time()
+        cmd = args.get("command") if args.get("command") is not None else args.get("argv")
+        job = _jobs[jid] = {"id": jid, "machine": args.get("machine"), "command": cmd if isinstance(cmd, str) else
+                            " ".join(cmd or []), "status": "running", "created": now, "updated": now, "ended": None,
+                            "done": threading.Event(), "result": None}
+    run_args = {k: v for k, v in args.items() if k != "background"}
+    run_args.setdefault("timeout_seconds", 3600)
+
+    def run():
+        reply = tool_reply("exec", run_args)
+        with _jobs_lock:
+            job["result"] = reply.get("structuredContent") or {"error": reply["content"][0].get("text", "")[:300]}
+            job["status"] = "failed" if reply.get("isError") else "completed"
+            job["updated"] = job["ended"] = time.time()
+        job["done"].set()
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+def tool_exec_or_job(args):
+    if JOBS_ON and args.get("background"):
+        job = start_job(args)
+        return {"job": job["id"], "machine": job["machine"], "status": "running",
+                "note": "Running in the background; jobs shows its status and output."}
+    return tool_exec({k: v for k, v in args.items() if k != "background"})
+
+
+def tool_jobs(args):
+    """Background jobs: all of them, or one (optionally waiting for it to finish)."""
+    jid = args.get("job")
+    if not jid:
+        with _jobs_lock:
+            return {"jobs": [_job_view(j) for j in _jobs.values()]}
+    with _jobs_lock:
+        job = _jobs.get(jid)
+    if job is None:
+        raise ValueError(f"no job {jid!r}")
+    if args.get("wait_seconds"):
+        job["done"].wait(min(float(args["wait_seconds"]), 3600))
+    with _jobs_lock:
+        return _job_view(job)
+
+
+if JOBS_ON:
+    TOOLS = [t if t["name"] != "exec" else {
+        **t,
+        "inputSchema": {**t["inputSchema"], "properties": {**t["inputSchema"]["properties"], "background": {
+            "type": "boolean", "description": "Return at once with a job id while the command keeps running; "
+                                              "jobs shows its status and output."}}}}
+        for t in TOOLS] + [{
+        "name": "jobs",
+        "description": "Commands started with exec background: their status, exit code and the end of their output. "
+                       "Give job for one; with wait_seconds, wait up to that long for it to finish.",
+        "inputSchema": {"type": "object", "properties": {
+            "job": {"type": "string", "description": "A job id from exec."},
+            "wait_seconds": {"type": "number", "minimum": 0, "maximum": 3600}},
+            "additionalProperties": False}}]
+
+HANDLERS = {"login": tool_login, "exec": tool_exec_or_job, **({"jobs": tool_jobs} if JOBS_ON else {})}
 _write_lock = threading.Lock()
 _pending = {}  # id of a request we sent the client -> [threading.Event, reply]
 _pending_lock = threading.Lock()
@@ -1066,27 +1159,26 @@ def render_text(r):
     return "\n".join(parts)
 
 
-def call_tool(mid, params):
-    name, args = params.get("name"), params.get("arguments") or {}
-    handler = HANDLERS.get(name)
-    if handler is None:
-        return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})
+def tool_reply(name, args):
+    """Run a tool; its CallToolResult."""
     try:
-        result = handler(args)
+        result = HANDLERS[name](args)
         blocks = result.pop("_blocks", []) if isinstance(result, dict) else []
         failed = name == "exec" and (result.get("error") or result.get("exit_code") != 0)
-        if name == "exec" and os.environ.get("LVX_RESULT") == "text":
-            send({"jsonrpc": "2.0", "id": mid, "result": {
-                "content": [{"type": "text", "text": render_text(result)}] + blocks, "isError": bool(failed and result.get("error"))}})
-            return
-        send({"jsonrpc": "2.0", "id": mid, "result": {
-            "content": [{"type": "text", "text": json.dumps(result, indent=1)}] + blocks,
-            "structuredContent": result,
-            "isError": bool(failed and result.get("error")),
-        }})
+        if name == "exec" and os.environ.get("LVX_RESULT") == "text" and "job" not in result:
+            return {"content": [{"type": "text", "text": render_text(result)}] + blocks,
+                    "isError": bool(failed and result.get("error"))}
+        return {"content": [{"type": "text", "text": json.dumps(result, indent=1)}] + blocks,
+                "structuredContent": result, "isError": bool(failed and result.get("error"))}
     except Exception as exc:  # noqa: BLE001 - a tool failure is a result, not a dead server
-        send({"jsonrpc": "2.0", "id": mid, "result": {
-            "content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}})
+        return {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}
+
+
+def call_tool(mid, params):
+    name, args = params.get("name"), params.get("arguments") or {}
+    if name not in HANDLERS:
+        return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})
+    send({"jsonrpc": "2.0", "id": mid, "result": tool_reply(name, args)})
 
 
 def handle(message):
