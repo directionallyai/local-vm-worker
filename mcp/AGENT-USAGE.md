@@ -681,6 +681,34 @@ terms count most, then title, then body; rarer terms count more), shows the best
 A recipe search gets used while orienting, by the models that orient; what it returns is followed. The gap is that
 agents don't ask before acting.
 
+### 6.11 Saying when to check, and pointing at a recipe on failure (17 Dec 2026)
+
+§6.10's setup, two more arms of 6 sessions. Q changes the motd line to "patterns       recipes and commands for these
+machines; check before installing or building anything: patterns <what you want to do>" (`LVX_PATTERNS_TEXT`). Z keeps
+the plain line and, when a command fails and a recipe fits its command and error output well, adds to the result
+`"hint": "patterns has a recipe that may help: <name> (<title>). Run: patterns -s <name>"`, once per recipe per
+session (`LVX_PATTERNS_HINT=1`).
+
+| | Control (K) | Plain line (P) | "check before installing or building" (Q) | Hint on failure (Z) |
+|---|---|---|---|---|
+| Sessions that used `patterns` | – | 2/6 | 6/6 | 6/6 |
+| Asked before the build | – | 1/6 | 6/6 | 2/6 (Opus); the other 4 after the hint |
+| Build without `build-base` | 0/6 | 1/6 | 5/6 | 3/6 |
+| Scratch calls for the build | 3–9 | 2–6 | 2 (five sessions), 3 | 2–4, one 9 |
+| Lua built | 6/6 | 6/6 | 5/6 | 6/6 |
+
+- **Telling agents when to check works on every model.** In Q all six asked before compiling, Haiku included, and
+  five built Lua in two calls with the small toolchain (Haiku's control sessions took 9). Sonnet in order 1 also asked
+  before the latency and hash tasks and streamed the hash. One Sonnet session read the recipe and installed
+  `build-base` anyway; its build failed.
+- **The hint is followed every time it appears.** Each of the four sessions that got it after a failed install ran
+  `patterns -s <recipe>` next; three of them then built in 3–4 calls.
+- Queries were short and plain ("build lua", "look up customer", "benchmark http latency"); keyword ranking found the
+  right recipe for every one except "lua" alone, which matched nothing.
+
+Same lesson as the journal and the wallet: a resource is used when its description says *when* it applies, or when it
+appears in the result the agent is already reading. A bare "this exists" line is not enough.
+
 ## 7. What we changed, and what each change taught us
 
 | Change | Effect | Lesson |
@@ -700,6 +728,7 @@ agents don't ask before acting.
 | Competing sources (Docs, chat, stale exports, web) | plain pitch: Haiku 4/7, Sonnet never first | specificity wins; abstract loses |
 | Each machine's `/etc/motd` in `login`'s description | 7/7 on every model; Haiku first in 6/7 | let the machine describe itself, with a convention models know |
 | Usage as a command, a tool, a result field, a `budget` argument, a wallet | lookups 0–3/6; the `exec` argument 6/6; only a short wallet changed the work | put cost in the call agents already make; scarcity, not information, changes behaviour |
+| A recipe search (`patterns`): plain line, "check before installing or building", a hint on failure | used 2/6, 6/6, 6/6; asked before the build 1/6, 6/6, 2/6 (+4 after the hint) | say when a resource applies, or surface it where the agent is already looking |
 
 The consistent pattern: **describe what exists, accurately, where agents look; let the model decide.** Every
 behaviour we wanted came from the environment (visible tools, a familiar Linux, a README, a place to keep

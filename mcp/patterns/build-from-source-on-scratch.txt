@@ -1,5 +1,5 @@
 build from source on scratch
-triggers: compiling or building software from a source tarball; installing a C compiler; make or configure fails; the disk fills up during a build
+triggers: compiling or building software from a source tarball; installing a C compiler; make or configure fails; gcc or cc not found; No space left on device while installing build-base; cc1 killed
 
 scratch has about 243 MB of disk and 484 MB of memory, and starts fresh for every call: install, download and
 build in ONE call, or the next call starts over.

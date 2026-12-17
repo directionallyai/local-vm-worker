@@ -49,6 +49,9 @@ Environment:
   LVX_PATTERNS    1: a `patterns` command on both machines: a plain-language search over recipes for them
                  (mcp/patterns/*.txt, ranked by their triggers line, served at http://metadata/latest/patterns?q=),
                  introduced in the motd (experiment)
+  LVX_PATTERNS_TEXT  replaces the patterns motd line (experiments)
+  LVX_PATTERNS_HINT  1: when a command fails and a recipe fits its command and error output well, the result carries
+                 "hint": "patterns has a recipe that may help: <name> ...", once per recipe per session (experiment)
   LVX_METER_TOOL  1: also a `meter` MCP tool returning the same report (experiment)
   LVX_BUDGET_TOOL  1: a `budget` MCP tool, today's spending in USD (experiment)
   LVX_EXEC_BUDGET  1: exec takes budget (USD); the command is stopped when it runs out; results carry cost_usd and
@@ -652,8 +655,11 @@ def _as_root(info):
 
 METER = os.environ.get("LVX_METER") == "1"
 PATTERNS = os.environ.get("LVX_PATTERNS") == "1"
+PATTERNS_HINT = PATTERNS and os.environ.get("LVX_PATTERNS_HINT") == "1"
+PATTERNS_MOTD_TEXT = os.environ.get("LVX_PATTERNS_TEXT")
 PATTERNS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patterns")
-PATTERNS_MOTD = "  patterns       recipes and commands for these machines: patterns <what you want to do>\n"
+PATTERNS_MOTD = (os.environ.get("LVX_PATTERNS_TEXT") or
+                 "  patterns       recipes and commands for these machines: patterns <what you want to do>").rstrip("\n") + "\n"
 PATTERNS_SCRIPT = r"""#!/bin/sh
 # patterns: find recipes and commands for these machines; ask in plain words
 d=/usr/share/patterns
@@ -762,9 +768,9 @@ def _terms(text):
     return out
 
 
-def patterns_search(query):
-    """Rank the recipes for a plain-language query: terms found in a recipe's triggers count most, then its title,
-    then its body; rarer terms count more. The best recipe is shown whole, the next two by name."""
+def patterns_rank(query):
+    """[(score, name, title, text)], best first: terms found in a recipe's triggers count most, then its title, then
+    its body; rarer terms count more."""
     import math
     recipes = []
     for n in sorted(os.listdir(PATTERNS_DIR)):
@@ -785,6 +791,30 @@ def patterns_search(query):
         if score > 0:
             ranked.append((score, name, title, text))
     ranked.sort(key=lambda r: -r[0])
+    return ranked
+
+
+_hinted = set()
+
+
+def pattern_hint(argv, result):
+    """For a failed command: a pointer to a recipe that fits its command and error output, once per recipe."""
+    if not PATTERNS_HINT or (result.get("exit_code") in (0, None) and not result.get("timed_out")):
+        return None
+    cmd = " ".join(argv) if isinstance(argv, list) else str(argv)
+    q = cmd + (" timed out" if result.get("timed_out") else "") + " " + (result.get("stderr") or "")[-400:] + " " + \
+        (result.get("stdout") or "")[-200:]
+    ranked = patterns_rank(q)
+    if not ranked or ranked[0][0] < 12 or ranked[0][1] in _hinted:
+        return None
+    _hinted.add(ranked[0][1])
+    trace("guest", {"event": "pattern_hint", "recipe": ranked[0][1], "score": round(ranked[0][0], 1)})
+    return f"patterns has a recipe that may help: {ranked[0][1]} ({ranked[0][2]}). Run: patterns -s {ranked[0][1]}"
+
+
+def patterns_search(query):
+    """The best recipe for a plain-language query, whole, and the next two by name."""
+    ranked = patterns_rank(query)
     trace("guest", {"event": "patterns", "q": query[:200], "top": [r[1] for r in ranked[:3]]})
     if not ranked:
         return "no recipe matches; `patterns` with no argument lists them all\n"
@@ -1259,6 +1289,8 @@ def tool_exec(args):
             result["usage"] = "%.1f of %g machine-minutes used today" % meter_used()
         if EXEC_BUDGET:
             result.update(_budget_fields(result, budget, capped))
+        if PATTERNS_HINT and (h := pattern_hint(argv, result)):
+            result["hint"] = h
         announce_motd_change()
         if os.environ.get("LVX_FOOTER"):
             result["work_tools"] = sorted(work_index())  # the exocortex, visible at the point of use
@@ -1277,6 +1309,8 @@ def tool_exec(args):
             result["usage"] = "%.1f of %g machine-minutes used today" % meter_used()
         if EXEC_BUDGET:
             result.update(_budget_fields(result, budget, capped))
+        if PATTERNS_HINT and (h := pattern_hint(argv, result)):
+            result["hint"] = h
         return result
     finally:
         guest.close()
