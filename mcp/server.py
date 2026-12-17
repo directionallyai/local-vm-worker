@@ -41,7 +41,11 @@ Environment:
   LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
                  entry); the server instructions and login ask agents to keep it
   LVX_JOBS       1 (default): exec takes background:true (returns a job id at once), a jobs tool lists and waits for
-                 them; 0: neither
+                 them; 0: neither. To 2026-07-28 clients that declare the tasks extension, a background exec comes
+                 back as a task (resultType "task"; tasks/get, tasks/cancel), so the client tracks it itself
+  LVX_TASK_AFTER  seconds (default 0 = off): for those clients, an exec still running after this long becomes a task
+Protocol: answers server/discover and per-request _meta (2026-07-28, stateless) and initialize (2025-11-25 and
+earlier); the version is chosen per request.
   LVX_ALWAYS_LOAD  1 (default): tools carry _meta anthropic/alwaysLoad, so Claude Code sends their full schemas
                  instead of deferring them behind tool search; 0: let the client defer them
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
@@ -802,7 +806,9 @@ def announce_motd_change():
         return
     text = _work_file("work/etc/motd")
     if _motd_seen["text"] is not None and text != _motd_seen["text"]:
-        send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        if CLIENT.get("legacy"):
+            send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        notify_subscribers("toolsListChanged", {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
     _motd_seen["text"] = text
 
 
@@ -1047,8 +1053,8 @@ def _job_view(job):
     return view
 
 
-def start_job(args):
-    """Run an exec in a thread; returns the job."""
+def start_job(args, as_task=False):
+    """Run an exec in a thread; returns the job. as_task: also a 2026-07-28 task (unguessable taskId)."""
     with _jobs_lock:
         _job_seq[0] += 1
         jid = f"job-{_job_seq[0]}"
@@ -1056,17 +1062,24 @@ def start_job(args):
         cmd = args.get("command") if args.get("command") is not None else args.get("argv")
         job = _jobs[jid] = {"id": jid, "machine": args.get("machine"), "command": cmd if isinstance(cmd, str) else
                             " ".join(cmd or []), "status": "running", "created": now, "updated": now, "ended": None,
-                            "done": threading.Event(), "result": None}
+                            "done": threading.Event(), "result": None, "reply": None,
+                            "taskId": str(uuid.uuid4()) if as_task else None}
     run_args = {k: v for k, v in args.items() if k != "background"}
     run_args.setdefault("timeout_seconds", 3600)
 
     def run():
         reply = tool_reply("exec", run_args)
         with _jobs_lock:
+            if job["status"] == "cancelled":
+                return
+            job["reply"] = reply
             job["result"] = reply.get("structuredContent") or {"error": reply["content"][0].get("text", "")[:300]}
             job["status"] = "failed" if reply.get("isError") else "completed"
             job["updated"] = job["ended"] = time.time()
         job["done"].set()
+        if job["taskId"]:
+            notify_subscribers(("taskIds", job["taskId"]), {"jsonrpc": "2.0", "method": "notifications/tasks",
+                                                             "params": task_view(job)})
     threading.Thread(target=run, daemon=True).start()
     return job
 
@@ -1181,6 +1194,133 @@ def call_tool(mid, params):
     send({"jsonrpc": "2.0", "id": mid, "result": tool_reply(name, args)})
 
 
+MODERN = "2026-07-28"
+SUPPORTED_VERSIONS = [MODERN, "2025-11-25", "2025-06-18"]
+TASKS_EXT = "io.modelcontextprotocol/tasks"
+TASK_AFTER = float(os.environ.get("LVX_TASK_AFTER") or 0)
+_subs, _subs_lock = {}, threading.Lock()  # subscriptions/listen id -> requested notifications
+
+
+def task_view(job, detailed=False):
+    """A job as a Task of the tasks extension; detailed adds the result (tasks/get)."""
+    status = {"running": "working"}.get(job["status"], job["status"])
+    if status == "failed":
+        status = "completed"  # a tool result with isError is still a completed task; failed is for protocol errors
+    view = {"taskId": job["taskId"], "status": status, "createdAt": _iso(job["created"]),
+            "lastUpdatedAt": _iso(job["updated"]), "ttlMs": 24 * 3600 * 1000, "pollIntervalMs": 2000,
+            "statusMessage": f"{job['machine']}: {job['command'][:120]}"}
+    if detailed and status == "completed":
+        view["result"] = {"resultType": "complete", **job["reply"]}
+    return view
+
+
+def notify_subscribers(what, message):
+    """Send a notification on every subscriptions/listen stream that asked for it."""
+    with _subs_lock:
+        subs = list(_subs.items())
+    for sid, want in subs:
+        if (want.get(what) if isinstance(what, str) else what[1] in (want.get(what[0]) or [])):
+            params = dict(message.get("params") or {})
+            params["_meta"] = {**params.get("_meta", {}), "io.modelcontextprotocol/subscriptionId": sid}
+            send({**message, "params": params})
+
+
+def modern_request(params):
+    """(version, client capabilities) for a 2026-07-28 style request (per-request _meta), or None for legacy."""
+    meta = (params or {}).get("_meta") or {}
+    version = meta.get("io.modelcontextprotocol/protocolVersion")
+    if version is None:
+        return None
+    return version, meta.get("io.modelcontextprotocol/clientCapabilities")
+
+
+def reply_modern(mid, result):
+    send({"jsonrpc": "2.0", "id": mid, "result": {"resultType": "complete", **result, "_meta": {
+        **result.get("_meta", {}), "io.modelcontextprotocol/serverInfo": {"name": SERVER_NAME, "title": SERVER_TITLE,
+                                                                          "version": SERVER_VERSION}}}})
+
+
+def call_tool_modern(mid, params, caps):
+    """tools/call for 2026-07-28: may answer with a task when the client declared the tasks extension."""
+    name, args = params.get("name"), params.get("arguments") or {}
+    if name not in HANDLERS:
+        return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})
+    tasks_ok = JOBS_ON and TASKS_EXT in ((caps or {}).get("extensions") or {})
+    if not (tasks_ok and name == "exec" and (args.get("background") or TASK_AFTER)):
+        return reply_modern(mid, tool_reply(name, args))
+    job = start_job({k: v for k, v in args.items() if k != "background"}, as_task=True)
+    if not args.get("background") and job["done"].wait(TASK_AFTER):
+        return reply_modern(mid, job["reply"])  # finished in time: an ordinary result
+    reply_modern(mid, {**task_view(job), "resultType": "task"})
+
+
+def task_request(mid, method, params, caps):
+    if TASKS_EXT not in ((caps or {}).get("extensions") or {}):
+        return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32021, "message": "Missing required client capability",
+                     "data": {"requiredCapabilities": {"extensions": {TASKS_EXT: {}}}}}})
+    with _jobs_lock:
+        job = next((j for j in _jobs.values() if j["taskId"] and j["taskId"] == params.get("taskId")), None)
+    if job is None:
+        return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Failed to retrieve task: Task not found"}})
+    if method == "tasks/get":
+        return reply_modern(mid, task_view(job, detailed=True))
+    if method == "tasks/cancel":
+        with _jobs_lock:
+            if job["status"] == "running":
+                job["status"], job["updated"], job["ended"] = "cancelled", time.time(), time.time()
+        job["done"].set()
+        return reply_modern(mid, {})
+    return reply_modern(mid, {})  # tasks/update: no task of ours waits for input
+
+
+def handle_modern(message, version, caps):
+    method, mid, params = message.get("method"), message.get("id"), message.get("params") or {}
+    if version not in SUPPORTED_VERSIONS:
+        return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32022, "message": "Unsupported protocol version",
+                     "data": {"supported": SUPPORTED_VERSIONS, "requested": version}}})
+    if not isinstance(caps, dict):
+        return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message":
+                     "missing _meta io.modelcontextprotocol/clientCapabilities"}})
+    if method == "server/discover":
+        caps_out = {"tools": {"listChanged": MOTD}}
+        if JOBS_ON:
+            caps_out["extensions"] = {TASKS_EXT: {}}
+        return reply_modern(mid, {"supportedVersions": SUPPORTED_VERSIONS, "capabilities": caps_out,
+                                  "instructions": instructions(), "ttlMs": 0, "cacheScope": "private"})
+    if method == "tools/list":
+        tools = [{**t, "execution": {"taskSupport": "optional"}} if JOBS_ON and t["name"] == "exec" else t
+                 for t in list_tools()]  # Claude Code offers the tasks extension only on calls to tools that say so
+        return reply_modern(mid, {"tools": tools, "ttlMs": 0, "cacheScope": "private"})
+    if method == "tools/call":
+        return threading.Thread(target=call_tool_modern, args=(mid, params, caps), daemon=True).start()
+    if method in ("tasks/get", "tasks/update", "tasks/cancel"):
+        return task_request(mid, method, params, caps)
+    if method == "subscriptions/listen":
+        want = params.get("notifications") or {}
+        if want.get("taskIds") and TASKS_EXT not in (caps.get("extensions") or {}):
+            return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32021, "message": "Missing required client capability",
+                         "data": {"requiredCapabilities": {"extensions": {TASKS_EXT: {}}}}}})
+        agreed = {k: v for k, v in want.items() if k in ("toolsListChanged", "taskIds")}
+        with _subs_lock:
+            _subs[mid] = agreed
+        send({"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
+              "params": {"notifications": agreed, "_meta": {"io.modelcontextprotocol/subscriptionId": mid}}})
+        return  # the stream stays open; it has no final reply until the process ends
+    if method == "ping":
+        return reply_modern(mid, {})
+    send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method}"}})
+
+
+def list_tools():
+    tools = [{**t, "description": LOGIN_DESCRIPTION + machines_summary()} if t["name"] == "login" else t
+             for t in TOOLS]  # the motd is read now, so a change since startup shows
+    if MOTD:
+        _motd_seen["text"] = _work_file("work/etc/motd")
+    if os.environ.get("LVX_ALWAYS_LOAD", "1") != "0":  # ask Claude Code not to defer these behind tool search
+        tools = [{**t, "_meta": {"anthropic/alwaysLoad": True}} for t in tools]
+    return tools
+
+
 def handle(message):
     method, mid = message.get("method"), message.get("id")
     if method is None and mid is not None:  # a reply to one of our requests
@@ -1192,7 +1332,11 @@ def handle(message):
         return
     if mid is None:
         return  # notifications (initialized, cancelled, ...)
+    modern = modern_request(message.get("params"))
+    if modern is not None or method == "server/discover":
+        return handle_modern(message, *(modern or (None, None)))
     if method == "initialize":
+        CLIENT["legacy"] = True
         version = (message.get("params") or {}).get("protocolVersion") or "2025-06-18"
         CLIENT["capabilities"] = (message.get("params") or {}).get("capabilities") or {}
         send({"jsonrpc": "2.0", "id": mid, "result": {
@@ -1204,13 +1348,7 @@ def handle(message):
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "tools/list":
-        tools = [{**t, "description": LOGIN_DESCRIPTION + machines_summary()} if t["name"] == "login" else t
-                 for t in TOOLS]  # the motd is read now, so a change since startup shows
-        if MOTD:
-            _motd_seen["text"] = _work_file("work/etc/motd")
-        if os.environ.get("LVX_ALWAYS_LOAD", "1") != "0":  # ask Claude Code not to defer these behind tool search
-            tools = [{**t, "_meta": {"anthropic/alwaysLoad": True}} for t in tools]
-        send({"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"tools": list_tools()}})
     elif method == "tools/call":
         threading.Thread(target=call_tool, args=(mid, message.get("params") or {}), daemon=True).start()
     else:
