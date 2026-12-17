@@ -19,7 +19,7 @@ Three constraints shaped every decision:
 - **Selective, not maximal.** Success is not "the agent calls our tools a lot". It is "the agent calls them
   when, and only when, the machine has something this computer lacks".
 - **Bitter Lesson minimalism.** We describe what exists and let the model's intelligence decide. No workflows,
-  no hooks, no "always do X first", no task-specific hints in the instructions. Every time we removed
+  no hooks (one exception since §6.5: a Stop hook that asks for a journal entry), no "always do X first", no task-specific hints in the instructions. Every time we removed
   instruction text, behaviour held or improved; the changes that mattered were *mechanical* (tool
   visibility, a familiar userland, a README in the obvious place), not rhetorical.
 - **Not a safety sandbox.** The machines are not pitched as isolation for the agent. The agent already
@@ -490,6 +490,55 @@ server-to-client requests on stdout, and a question asked mid-command can't come
 result. It could come back as an `input_required` task once a client uses tasks for tool calls. Claude Code
 declares the tasks extension on `server/discover`, `tools/list` and `subscriptions/listen`, but not on
 `tools/call` in headless mode, so it never gets a task.
+
+### 6.5 A Stop hook instead of the journal sentence (17 Dec 2026)
+
+Same 14-task day as §5.8, 5 shuffled orders per model, server registered as `directionally`, the journal on the work
+machine (README, login line) in every arm. Five arms:
+
+- **A**: the journal sentence in the server instructions, no hook (the §6.4 runs).
+- **B**: a Stop hook (`hook.py`) and no sentence. It fires only after a turn that used tools and blocks once with
+  `{"decision": "block", "reason": ...}`.
+- **C**: B plus the sentence.
+- **D**: the form `main`'s installer ships, `additionalContext` on Stop after every response, with our wording.
+- **E**: D's form, firing only after turns that used tools, like B.
+
+The hook's text is the sentence itself, plus "If nothing from this task is worth keeping, just stop."
+
+"Journaled" counts turns that used tools and wrote to `/work/journal`. "Local" tasks are the ones agents do on this
+computer: the git setup, tests, CSV, shell fixes. Every entry in every arm went to `/work/journal`; none went into a
+local file.
+
+| Arm | Journal started | Work tasks journaled | Local tasks journaled, Haiku / Sonnet / Opus | "stop hook problem" notices | Filler after trivial answers |
+|---|---|---|---|---|---|
+| A sentence | 15/15 | 68/96 (71%) | 0 / 0 / 0 | none | none |
+| **B block, after tool use** | **15/15** | **84/97 (87%)** | **23 / 20 / 0** | 192 | none |
+| C block + sentence | 12/12 | 65/76 (86%) | 17 / 11 / 2 | | none |
+| D context, every response | 15/15 | 80/100 (80%) | 18 / 10 / 5 | none | 16 of 16 |
+| E context, after tool use | 15/15 | 81/99 (82%) | 13 / 17 / 0 | none | none |
+
+Arm C lost 3 of its 15 sessions to a harness edit made while they ran.
+
+Time per turn rose by 1 to 8 s with a hook. The answer is already on screen by then: the extra time is the journaling
+turn after it. Cost per session stayed within about 10% of arm A.
+
+- **The hook replaces the sentence.** Every hook arm started a journal in every session. Adding the sentence to the
+  hook (C) bought nothing, and Sonnet journaled fewer local tasks with both. The server instructions can stay purely
+  descriptive.
+- **The hook turns the journal into a notebook for all work.** With B, Haiku and Sonnet journaled about two thirds of
+  their local tasks, all on the work machine. Opus stayed selective in every arm: it treats local tasks as not worth
+  recording.
+- **Blocking beats `additionalContext`.** E differs from B only in the mechanism, and it journaled fewer work tasks
+  (82% vs 87%) and fewer local ones (30 vs 43). Claude acts on a blocking reason as an instruction; it weighs context
+  as background.
+- **The cost of blocking is on screen.** Claude Code labels every blocking Stop hook "stop hook problem", even though
+  nothing failed. `additionalContext` shows nothing. Firing after every response (D) adds a "nothing to journal" line
+  after every trivial answer; gating on tool use (B, E) avoids it.
+- **`main`'s Stop hook does work.** `COMPATIBILITY.md` on `main` lists the extra turn from `additionalContext` on Stop
+  as "not observed". On Claude Code 2.1.348 it continues the turn: arm D, 15 of 15 sessions.
+
+`install.py` ships B: it journals the most. E is a one-line change in `hook.py` if the notice turns out to matter more
+than the extra entries.
 
 ## 7. What we changed, and what each change taught us
 

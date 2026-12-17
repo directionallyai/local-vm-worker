@@ -39,7 +39,8 @@ Environment:
                  notifications/tools/list_changed (login's description carries the motd)
   LVX_SOR        1: the work README names the intranet and finance API as the systems of record (experiment)
   LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
-                 entry); the server instructions and login ask agents to keep it
+                 entry); the server instructions and login ask agents to keep it. machine: the journal, README
+                 and login line, but not the sentence in the server instructions
   LVX_JOBS       1 (default): exec takes background:true (returns a job id at once), a jobs tool lists and waits for
                  them; 0: neither. To 2026-07-28 clients that declare the tasks extension, a background exec comes
                  back as a task (resultType "task"; tasks/get, tasks/cancel), so the client tracks it itself
@@ -148,7 +149,7 @@ def instructions():
     if os.environ.get("LVX_INSTRUCTIONS"):
         return os.environ["LVX_INSTRUCTIONS"]
     if pitch() == "default":
-        return DEFAULT_PITCH.format(name=os.environ.get("LVX_NAME", "Directionally")) + (JOURNAL_INSTRUCTIONS if JOURNAL else "")
+        return DEFAULT_PITCH.format(name=os.environ.get("LVX_NAME", "Directionally")) + (JOURNAL_INSTRUCTIONS if JOURNAL_PITCH else "")
     if pitch() == "facts":
         return facts_instructions()
     if pitch() in ("generic", "minimal", "stripped", "workonly"):
@@ -609,7 +610,8 @@ def _as_root(info):
     return info
 
 
-JOURNAL = os.environ.get("LVX_JOURNAL") == "1"
+JOURNAL = os.environ.get("LVX_JOURNAL") in ("1", "machine")
+JOURNAL_PITCH = os.environ.get("LVX_JOURNAL") == "1"
 JOURNAL_INSTRUCTIONS = " Journal your activities for later reuse; the machines contain instructions for lab journal writing."
 JOURNAL_MOTD = "  lab journal    /work/journal; how to write entries: /work/README\n"
 JOURNAL_README = """  /work/journal    lab journal: one file per session, YYYY-MM-DD-<topic>.md. Note what you were asked,

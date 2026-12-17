@@ -6,8 +6,13 @@ None of the worker / Python runtime is involved: the guest is busybox plus `lvx-
 ```
 ./fetch-vm.sh            # rvvm + fw_jump.bin + Image from the vm-1ec4b2b2bbe7 release, rootfs.erofs built with Docker
 python3 -I smoke.py      # end-to-end check
-claude mcp add directionally -- python3 -I "$PWD/server.py"
+python3 install.py        # registers the server with Claude Code and adds its Stop hook (--uninstall removes both)
 ```
+
+`install.py` runs `claude mcp add -s user directionally -e LVX_JOURNAL=machine -- python3 -I server.py` and merges
+one Stop hook into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`), keeping every other key and hook. The hook
+(`hook.py stop`) asks Claude, once and only after a turn that used tools, to journal anything worth keeping; it runs
+after the answer is on screen. Without the installer: `claude mcp add directionally -- python3 -I "$PWD/server.py"`.
 
 Register it as `directionally`: Claude Code shows the registered name on every tool call (`directionally - exec (MCP)`)
 and in tool names (`mcp__directionally__exec`), which is where the user sees that work happened on a machine.
