@@ -470,6 +470,27 @@ what agents do and what Claude Code's own Bash tool looks like, not because it m
 
 ---
 
+### 6.4 After the protocol switch and `jobs` (17 Dec 2026)
+
+These runs used the server registered as `directionally`. It speaks MCP 2026-07-28 (`server/discover`, stateless
+requests) and has a third tool, `jobs`, plus `exec(background: true)`. Claude Code 2.1.348 opened every run with
+`server/discover` and stayed on 2026-07-28.
+
+| | Haiku | Sonnet | Opus |
+|---|---|---|---|
+| Held-out suite (journal off) | 19/19, $0.08 | 19/19, $1.19 | 19/19, $2.60 |
+| Journal starts in long sessions (5 shuffled orders) | 5/5 | 5/5 | 5/5 |
+
+No held-out task runs long, and no agent used `background` or `jobs`. The extra tool changed no routing. When asked
+to run a slow command in the background, Sonnet used `exec(background: true)`, then `jobs(job, wait_seconds: 30)`.
+Attachments still arrive as before (image shown, PDF readable, text in the result).
+
+One capability is lost for 2026-07-28 clients: elicitation relayed from inside a machine. That revision forbids
+server-to-client requests on stdout, and a question asked mid-command can't come back as an `input_required`
+result. It could come back as an `input_required` task once a client uses tasks for tool calls. Claude Code
+declares the tasks extension on `server/discover`, `tools/list` and `subscriptions/listen`, but not on
+`tools/call` in headless mode, so it never gets a task.
+
 ## 7. What we changed, and what each change taught us
 
 | Change | Effect | Lesson |
