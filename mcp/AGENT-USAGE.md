@@ -70,7 +70,7 @@ All experiment variants live behind environment variables, so every A/B compares
 | `LVX_EXEC` | `union`: `command` is a shell string or an argv array | `argv`, `command` |
 | `LVX_MOTD` | `1`: `login`'s description carries each machine's `/etc/motd` (the work machine's lives in `/work/etc/motd`) | `0` |
 | `LVX_SOR` | off | `1`: the README names the systems of record (experiment) |
-| `LVX_JOURNAL` | off | `1`: `/work/journal` lab journal, README entry, a clause in `login` |
+| `LVX_JOURNAL` | off | `1`: `/work/journal` lab journal, README entry, a sentence in the server instructions and a clause in `login` |
 | `LVX_HISTORY` | off | `files`: the server writes a per-session `/work/history/*.sh` |
 | `LVX_INSTRUCTIONS` | – | replaces the instructions text entirely |
 
@@ -386,6 +386,40 @@ Local and other tasks stayed 12/12 on every arm.
 An earlier crowded round with topical decoys ("Shared documents of the Fernhollow sales team") failed the same
 way the plain arm did here: H05 (a customer's tier) was answered from a six-month-old export by all three models,
 each noting the date and none checking.
+
+### 5.8 In long sessions
+
+The held-out suite runs one task per session. Real use is one long session with many unrelated requests, so we
+also ran "workdays": one Claude session working through 14 mixed tasks (local, work data, permissions, untrusted
+scripts, either), then a second session the next "day" with 8 more on the same laptop folder and work machine.
+Each request is the next user turn in the same conversation (`--input-format stream-json`).
+
+- **Use stays per task.** Each work task goes to `work`, and the local and untrusted-script tasks stay off it.
+  Nothing drifted: no local task touched `work` after many work calls. All arms scored 22/22.
+- **Within a session, the conversation is the memory.** `login` and the README are read once, at the first work
+  task that needs them. After that, repeat work tasks take 1–2 `exec` calls, and some are answered from data
+  fetched earlier in the session. Without the journal, the next day starts from zero and leaves nothing behind.
+- **The journal hint has to arrive before `login`.** In long sessions Sonnet and Opus often never call `login`.
+  When the journal was only mentioned there, it was found via the README by chance. With one sentence in the
+  server instructions ("Journal your activities for later reuse; the machines contain instructions for lab
+  journal writing."), journaling started in every session, on the first work task. Results over 5 shuffled task
+  orders per model:
+
+  | | hint in `login` only | + sentence in instructions |
+  |---|---|---|
+  | Haiku | 5/5 | 5/5 |
+  | Sonnet | 3/5 (two sessions never journaled) | 5/5 |
+  | Opus | 5/5 (one only after 5 work tasks) | 5/5 |
+
+  Once started, agents journal about half to all of their work tasks, and never their local ones.
+- **Day 2 turns the journal into tools.** With the sentence in the instructions, all three models read their
+  day-1 entries during the September report. Each wrote a pricing tool into `/work/bin` (`month-revenue`,
+  `order-total`, `price-month`), then answered October with one call to it. Without the journal, none did. With
+  the `login`-only hint, only Opus did.
+- **It doesn't widen use.** The journal adds calls within work tasks (Opus 21 → 30 `exec` on day 1) but no new
+  tasks reach the machine, and day costs are about the same.
+- **The user rarely sees the name.** Answers cite "the intranet", "the finance API", "the work machine" or "the
+  journal" in a third to two thirds of turns, but no answer in 18 long sessions said "Directionally".
 
 ---
 

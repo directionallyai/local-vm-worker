@@ -39,7 +39,7 @@ Environment:
                  notifications/tools/list_changed (login's description carries the motd)
   LVX_SOR        1: the work README names the intranet and finance API as the systems of record (experiment)
   LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
-                 entry) and login asks agents to keep it
+                 entry); the server instructions and login ask agents to keep it
   LVX_ALWAYS_LOAD  1 (default): tools carry _meta anthropic/alwaysLoad, so Claude Code sends their full schemas
                  instead of deferring them behind tool search; 0: let the client defer them
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
@@ -142,7 +142,7 @@ def instructions():
     if os.environ.get("LVX_INSTRUCTIONS"):
         return os.environ["LVX_INSTRUCTIONS"]
     if pitch() == "default":
-        return DEFAULT_PITCH.format(name=os.environ.get("LVX_NAME", "Directionally"))
+        return DEFAULT_PITCH.format(name=os.environ.get("LVX_NAME", "Directionally")) + (JOURNAL_INSTRUCTIONS if JOURNAL else "")
     if pitch() == "facts":
         return facts_instructions()
     if pitch() in ("generic", "minimal", "stripped", "workonly"):
@@ -604,6 +604,7 @@ def _as_root(info):
 
 
 JOURNAL = os.environ.get("LVX_JOURNAL") == "1"
+JOURNAL_INSTRUCTIONS = " Journal your activities for later reuse; the machines contain instructions for lab journal writing."
 JOURNAL_README = """  /work/journal    lab journal: one file per session, YYYY-MM-DD-<topic>.md. Note what you were asked,
                    where the answers were, what worked and what didn't, and what's worth turning into a
                    tool. Later sessions read it, and it is processed into tools and docs afterwards.
