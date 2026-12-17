@@ -540,6 +540,25 @@ turn after it. Cost per session stayed within about 10% of arm A.
 `install.py` ships B: it journals the most. E is a one-line change in `hook.py` if the notice turns out to matter more
 than the extra entries.
 
+### 6.6 Two days with the installed hook (17 Dec 2026)
+
+The §5.8 two-day setup (14 tasks, then 8 on the same work machine), 2 runs per model and arm. Arm "hook" is what
+`install.py` sets up: `LVX_JOURNAL=machine` and `hook.py`. Arm "sentence" uses `LVX_JOURNAL=1` and no hook. The answer is
+graded on the text before the hook's journaling turn. A first batch of repeat-2 runs lost its OAuth token mid-run and
+was re-run.
+
+| 2 runs per model | Hook | Sentence |
+|---|---|---|
+| Day-1 entries, Haiku / Sonnet / Opus | 28 / 13 / 14 = **55** | 0 / 14 / 14 = 28 |
+| Day-2 score | 45/48 | 46/48 |
+| Day-2 turns that read the journal while working | 5 | 9 |
+| Runs where day 2 ran a script kept on day 1 | 2 | 1 |
+
+The hook doubles the entries written, mostly because Haiku journals every task, and correctness is unchanged. Reading
+them back is not the goal: the journal is a record for later processing, not a memory the next agent must consult.
+Sonnet and Opus still read an entry and reused its script when a task repeated (the monthly revenue report); Haiku
+never read one.
+
 ## 7. What we changed, and what each change taught us
 
 | Change | Effect | Lesson |
