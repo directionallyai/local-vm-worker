@@ -25,6 +25,19 @@ and in tool names (`mcp__directionally__exec`), which is where the user sees tha
 | `exec(machine, command, stdin?, timeout_seconds?, background?)` | `command` is a shell string (`sh -c`) or an argv array. Returns `exit_code`, `stdout`, `stderr`, `timed_out`, `error`. With `background: true` it returns `{job, status: "running"}` at once and the command keeps running (default timeout 1 h). |
 | `jobs(job?, wait_seconds?)` | Background jobs: machine, command, status (`running`, `completed`, `failed`), exit code, last 4 KB of stdout/stderr. With `job`, one job; with `wait_seconds`, waits up to that long for it to finish. |
 
+While `exec` (or a waiting `jobs`) runs, the server sends text progress for any call that carries a `progressToken`
+(Claude Code sends one with every call). Claude Code shows the latest line to the user, in grey under the running call;
+the model never sees it:
+
+```
+  Calling directionally · 9s…
+  ⎿  🧭 Directionally · work · running (9s)
+```
+
+Phases: starting the work machine, restoring `/work`, preparing `/work` (sent with `total`, so Claude Code shows a
+percentage), starting a fresh scratch machine, running, saving `/work`, waiting for a job. Claude Code renders plain text
+only: no colour or markdown, newlines collapsed, cut off after about two lines. `LVX_PROGRESS=0` turns it off.
+
 ## Protocol
 
 The server speaks both eras, chosen per request:

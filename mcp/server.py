@@ -45,6 +45,8 @@ Environment:
                  them; 0: neither. To 2026-07-28 clients that declare the tasks extension, a background exec comes
                  back as a task (resultType "task"; tasks/get, tasks/cancel), so the client tracks it itself
   LVX_TASK_AFTER  seconds (default 0 = off): for those clients, an exec still running after this long becomes a task
+  LVX_PROGRESS   1 (default): a tools/call that carries a progressToken (Claude Code sends one) gets text progress
+                 notifications while exec or a waiting jobs call runs, e.g. "Directionally · work · running (12s)"; 0: none
 Protocol: answers server/discover and per-request _meta (2026-07-28, stateless) and initialize (2025-11-25 and
 earlier); the version is chosen per request.
   LVX_ALWAYS_LOAD  1 (default): tools carry _meta anthropic/alwaysLoad, so Claude Code sends their full schemas
@@ -52,6 +54,7 @@ earlier); the version is chosen per request.
   LVX_INSTRUCTIONS  replaces the `instructions` text sent in `initialize` (for adoption experiments)
   LVX_TRACE      a JSONL file: every JSON-RPC message in and out, plus guest lifecycle events (default: none)
 """
+import contextlib
 import http.server
 import json
 import os
@@ -518,12 +521,15 @@ class Machines:
             if self.session is None or not self.session.alive:
                 if self.session is not None:
                     self.session.close()
+                phase("starting the work machine", 1, 4)
                 guest = Guest("work")
                 try:
+                    phase("restoring /work", 2, 4)
                     restore_work(guest)
                 except BaseException:
                     guest.close()
                     raise
+                phase("preparing /work", 3, 4)
                 if USERLAND == "std":
                     guest.run(["sh", "-c", "cd /work && [ -d .git ] || { git init -q && git add -A && "
                                "git commit -q -m 'seed: /work as the user set it up'; }"], b"", "/", 60)
@@ -576,6 +582,7 @@ class Machines:
             with self.lock:
                 guest, self.spare = self.spare, None
         if guest is None or not guest.alive:
+            phase("starting a fresh scratch machine")
             guest = Guest("scratch")
         self._boot_spare()
         return guest
@@ -956,15 +963,19 @@ def tool_exec(args):
     stdin = str(args.get("stdin") or "").encode()
     cwd = str(args.get("cwd") or "")
     if machine == "work":
+        if MACHINES_RT.session is None or not MACHINES_RT.session.alive:
+            phase("starting the work machine", 1, 4)  # also while waiting for the boot warm() began
         guest = MACHINES_RT.get_session()
         run_argv, adir = _with_attach(argv) if ATTACH else (argv, None)
         try:
+            phase("running")
             result = {"machine": machine, **guest.exec(run_argv, stdin, cwd, timeout)}
             if adir:
                 result["_blocks"], listing = _collect_attach(guest, adir)
                 if listing:
                     result["attachments"] = listing
         finally:
+            phase("saving /work")
             with _work_save_lock:
                 if USERLAND == "std":
                     commit_work(guest, argv)
@@ -977,6 +988,7 @@ def tool_exec(args):
     guest = MACHINES_RT.take_ephemeral()
     run_argv, adir = _with_attach(argv) if ATTACH else (argv, None)
     try:
+        phase("running")
         result = {"machine": machine, **guest.exec(run_argv, stdin, cwd, timeout)}
         if adir:
             result["_blocks"], listing = _collect_attach(guest, adir)
@@ -1105,6 +1117,7 @@ def tool_jobs(args):
     if job is None:
         raise ValueError(f"no job {jid!r}")
     if args.get("wait_seconds"):
+        phase(f"waiting for {job['machine']}: {job['command'][:60]}")
         job["done"].wait(min(float(args["wait_seconds"]), 3600))
     with _jobs_lock:
         return _job_view(job)
@@ -1174,6 +1187,77 @@ def render_text(r):
     return "\n".join(parts)
 
 
+PROGRESS = os.environ.get("LVX_PROGRESS", "1") != "0"
+_progress = threading.local()
+
+
+def phase(text, step=None, total=None):
+    """What the running tool call is doing now ("starting the work machine", "running"); shown to the user. step and
+    total, for phases with a known number of steps (the boot), make the client show a percentage."""
+    reporter = getattr(_progress, "reporter", None)
+    if reporter is not None:
+        reporter.set(text, step, total)
+
+
+class Progress:
+    """notifications/progress for one tools/call that carried a progressToken: a text line on each phase change and
+    every few seconds, e.g. "🧭 Directionally · work · running (12s)". Claude Code shows the latest one, in grey under
+    the running call, to the user (not the model): plain text only (no colour or markdown, newlines collapsed, cut
+    after about two lines), and "(N%)" appended when total is sent. Each one also resets the call's timeout. Stops
+    before the result is sent."""
+
+    EVERY = 3.0
+
+    def __init__(self, token, machine):
+        self.token, self.machine, self.text, self.step, self.total = token, machine, None, None, None
+        self.start, self.count, self.changed = time.monotonic(), 0, threading.Event()
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+
+    def __enter__(self):
+        _progress.reporter = self
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        _progress.reporter = None
+        self.stopped.set()
+        self.changed.set()
+        self.thread.join(5)
+
+    def set(self, text, step=None, total=None):
+        if text != self.text:
+            self.text, self.step, self.total = text, step, total
+            self.changed.set()
+
+    def _loop(self):
+        while not self.stopped.is_set():
+            self.changed.wait(self.EVERY)
+            self.changed.clear()
+            if self.stopped.is_set() or not self.text:
+                continue
+            # progress must increase with every notification: a step's repeat ticks add a hundredth each (the shown
+            # percentage stays put), and phases without a total continue counting from there
+            if self.total:
+                self.count = max(self.count + 0.01, self.step)
+            else:
+                self.count = int(self.count) + 1
+            elapsed = int(time.monotonic() - self.start)
+            params = {"progressToken": self.token, "progress": round(self.count, 2),
+                      "message": f"🧭 {SERVER_TITLE} · {self.machine} · {self.text}" + (f" ({elapsed}s)" if elapsed else "")}
+            if self.total:
+                params["total"] = self.total
+            send({"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
+
+
+def progress_for(params, name, args):
+    token = ((params or {}).get("_meta") or {}).get("progressToken")
+    if not PROGRESS or token is None or name not in ("exec", "jobs"):
+        return contextlib.nullcontext()
+    machine = args.get("machine") if name == "exec" else f"job {args.get('job') or 'list'}"
+    return Progress(token, machine or "?")
+
+
 def tool_reply(name, args):
     """Run a tool; its CallToolResult."""
     try:
@@ -1193,7 +1277,9 @@ def call_tool(mid, params):
     name, args = params.get("name"), params.get("arguments") or {}
     if name not in HANDLERS:
         return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})
-    send({"jsonrpc": "2.0", "id": mid, "result": tool_reply(name, args)})
+    with progress_for(params, name, args):
+        reply = tool_reply(name, args)
+    send({"jsonrpc": "2.0", "id": mid, "result": reply})
 
 
 MODERN = "2026-07-28"
@@ -1249,7 +1335,9 @@ def call_tool_modern(mid, params, caps):
         return send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})
     tasks_ok = JOBS_ON and TASKS_EXT in ((caps or {}).get("extensions") or {})
     if not (tasks_ok and name == "exec" and (args.get("background") or TASK_AFTER)):
-        return reply_modern(mid, tool_reply(name, args))
+        with progress_for(params, name, args):
+            reply = tool_reply(name, args)
+        return reply_modern(mid, reply)
     job = start_job({k: v for k, v in args.items() if k != "background"}, as_task=True)
     if not args.get("background") and job["done"].wait(TASK_AFTER):
         return reply_modern(mid, job["reply"])  # finished in time: an ordinary result
