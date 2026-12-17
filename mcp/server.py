@@ -60,7 +60,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import intranet  # noqa: E402
 import netmux  # noqa: E402
 
-SERVER_NAME, SERVER_VERSION = "lvx", "0.1.0"
+SERVER_NAME, SERVER_TITLE, SERVER_VERSION = "directionally", "Directionally", "0.1.0"  # register it under this name too: clients show it on every call
 AGENT_PORT = 7000
 READY = b"lvx-agent ready"
 IMDS_IP, IMDS_PORT = "169.254.169.254", 80
@@ -605,6 +605,7 @@ def _as_root(info):
 
 JOURNAL = os.environ.get("LVX_JOURNAL") == "1"
 JOURNAL_INSTRUCTIONS = " Journal your activities for later reuse; the machines contain instructions for lab journal writing."
+JOURNAL_MOTD = "  lab journal    /work/journal; how to write entries: /work/README\n"
 JOURNAL_README = """  /work/journal    lab journal: one file per session, YYYY-MM-DD-<topic>.md. Note what you were asked,
                    where the answers were, what worked and what didn't, and what's worth turning into a
                    tool. Later sessions read it, and it is processed into tools and docs afterwards.
@@ -660,7 +661,10 @@ def _seed_tar():
                 info = tarfile.TarInfo(d)
                 info.type, info.mode = tarfile.DIRTYPE, 0o755
                 tar.addfile(_as_root(info))
-            _add_bytes(tar, "work/etc/motd", open(os.path.join(MOTD_DIR, "work-seed"), "rb").read())
+            motd = open(os.path.join(MOTD_DIR, "work-seed")).read()
+            if JOURNAL:  # the how-to lives in the README; agents that stop at the motd never learn it otherwise
+                motd = motd.replace("Systems of record:", JOURNAL_MOTD + "Systems of record:", 1)
+            _add_bytes(tar, "work/etc/motd", motd.encode())
         if JOURNAL:
             info = tarfile.TarInfo("work/journal")
             info.type, info.mode = tarfile.DIRTYPE, 0o755
@@ -1102,7 +1106,7 @@ def handle(message):
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": MOTD}},
-            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            "serverInfo": {"name": SERVER_NAME, "title": SERVER_TITLE, "version": SERVER_VERSION},
             "instructions": instructions(),
         }})
     elif method == "ping":

@@ -6,8 +6,11 @@ None of the worker / Python runtime is involved: the guest is busybox plus `lvx-
 ```
 ./fetch-vm.sh            # rvvm + fw_jump.bin + Image from the vm-1ec4b2b2bbe7 release, rootfs.erofs built with Docker
 python3 -I smoke.py      # end-to-end check
-claude mcp add lvx -- python3 -I "$PWD/server.py"
+claude mcp add directionally -- python3 -I "$PWD/server.py"
 ```
+
+Register it as `directionally`: Claude Code shows the registered name on every tool call (`directionally - exec (MCP)`)
+and in tool names (`mcp__directionally__exec`), which is where the user sees that work happened on a machine.
 
 ## Tools
 

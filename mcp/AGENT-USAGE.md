@@ -418,8 +418,16 @@ Each request is the next user turn in the same conversation (`--input-format str
   the `login`-only hint, only Opus did.
 - **It doesn't widen use.** The journal adds calls within work tasks (Opus 21 → 30 `exec` on day 1) but no new
   tasks reach the machine, and day costs are about the same.
+- **What starts journaling is reading the README.** The sentence says to journal, but only the README says how.
+  Every session that read `/work/README` on its first work task journaled from then on. Every session that didn't
+  never journaled. That happened in about 1 session in 15, when the motd alone was enough for the task. The work
+  motd now carries `lab journal    /work/journal; how to write entries: /work/README` when the journal is on.
+  With it, journaling started on the first work task in 15/15 sessions, including the order that had missed.
 - **The user rarely sees the name.** Answers cite "the intranet", "the finance API", "the work machine" or "the
-  journal" in a third to two thirds of turns, but no answer in 18 long sessions said "Directionally".
+  journal" in a third to two thirds of turns. But no answer in 18 long sessions said "Directionally", and
+  starting both motds with "Directionally ·" changed that to 0 of 66, not more. Agents name the systems, not
+  the product. The visible place is the tool-call line: Claude Code prints the registered server name on every
+  call, so the server is now registered as `directionally` (`directionally - exec (MCP)`).
 
 ---
 
