@@ -1,0 +1,14 @@
+build from source on scratch
+triggers: compiling or building software from a source tarball; installing a C compiler; make or configure fails; the disk fills up during a build
+
+scratch has about 243 MB of disk and 484 MB of memory, and starts fresh for every call: install, download and
+build in ONE call, or the next call starts over.
+
+  # small toolchain: build-base (g++, fortify, ...) needs ~310 MB and fills the disk
+  apk add -q --no-cache gcc musl-dev make curl
+  cd /tmp && curl -fsSL "$URL" | tar xz && cd "$DIR"
+  time make -j2                # 2 CPUs; a small C project takes a few minutes here
+
+Give exec timeout_seconds 600 or more, or background: true and wait with jobs.
+Big single files (8 MB amalgamations) can exhaust memory: cc1 gets killed. Use -O0 or a smaller project.
+Check room first: df -h / ; free -m

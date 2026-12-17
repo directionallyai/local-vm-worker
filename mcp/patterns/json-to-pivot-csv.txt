@@ -1,0 +1,15 @@
+pivot JSON records into a CSV (no pandas)
+triggers: turning JSON or API data into a CSV or spreadsheet; pivot tables; totals per customer, per month or per group; doing it without pandas
+
+python3's standard library is enough; installing pandas on these machines costs minutes and disk.
+
+  wget -qO- "$URL" | python3 -c '
+  import sys, json, csv, collections
+  t = collections.defaultdict(collections.Counter)
+  for r in json.load(sys.stdin):
+      t[r["ROW_KEY"]][r["COL_KEY"]] += r["VALUE"]          # adapt: nested lists need an inner loop
+  cols = sorted({c for row in t.values() for c in row})
+  w = csv.writer(sys.stdout); w.writerow(["key"] + cols)
+  for k in sorted(t): w.writerow([k] + [t[k][c] for c in cols])' > out.csv
+
+Look at one record first (... | head -40) to get the field names right.

@@ -660,6 +660,27 @@ $0.02 per machine-minute, BTC at $100,000 (agents are not told the rate). 6 sess
 
 The currency changes how cost reads, not how agents spend. What decides results is the balance against the work.
 
+### 6.10 A plain-language recipe search (17 Dec 2026)
+
+`LVX_PATTERNS=1` installs a `patterns` command on both machines and one motd line: "patterns       recipes and
+commands for these machines: patterns <what you want to do>". Seven generic recipes live in `mcp/patterns/*.txt`
+(building from source on scratch, download and hash, HTTP latency, JSON to a pivot CSV, the intranet API, long
+commands, keeping things), each with a plain-language `triggers:` line. The server ranks them for the query (trigger
+terms count most, then title, then body; rarer terms count more), shows the best whole and names the next two. §6.8's
+8-task day, installed setup, arm P against a control K run at the same time, 6 sessions each.
+
+- **Reached for in 2/6 sessions** (the terse `meter` line: 0/6): Haiku on its first task ("customer lookup"), Opus
+  three times in one session, first alongside `cat /work/README`, then before the build ("build from source
+  tarball"). Every query found the right recipe first; keyword ranking was enough.
+- **When used, it changed the work.** Opus followed the build recipe: only `gcc musl-dev make`, one call, `make -j2`;
+  Lua built first time in 81 s with 2 scratch calls, the only session of the 12 that did not install `build-base`
+  and fill the disk. Its journal entry credits the recipe.
+- Everyone else, in both arms, installed `build-base` first and retried: 3–9 scratch calls for the build. Lua built in
+  12/12 sessions.
+
+A recipe search gets used while orienting, by the models that orient; what it returns is followed. The gap is that
+agents don't ask before acting.
+
 ## 7. What we changed, and what each change taught us
 
 | Change | Effect | Lesson |

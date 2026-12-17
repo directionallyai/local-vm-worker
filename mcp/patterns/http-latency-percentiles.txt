@@ -1,0 +1,11 @@
+measure HTTP latency: p50, p95
+triggers: measuring how fast a web service or endpoint is; latency, response times, p50/p95 percentiles; sending many requests; load or benchmark tests
+
+Sequential requests, then percentiles with sort + awk.
+
+  for i in $(seq "$N"); do curl -s -o /dev/null -w '%{time_total}\n' "$URL"; done > /tmp/t
+  sort -n /tmp/t | awk '{a[NR]=$1} END {printf "n=%d p50=%.1fms p95=%.1fms max=%.1fms\n", NR,
+      a[int(NR*0.50)]*1000, a[int(NR*0.95)]*1000, a[NR]*1000}'
+
+Company services (http://intranet/) are only reachable from the work machine.
+Don't run requests in parallel against a shared service unless asked.

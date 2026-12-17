@@ -1,0 +1,9 @@
+download and hash a file
+triggers: computing a checksum (sha256, md5) of a file from the internet; verifying a download; downloading a big file
+
+Stream it: nothing lands on the small disk, one call.
+
+  curl -fsSL "$URL" | sha256sum
+  curl -fsSL "$URL" | wc -c                   # size
+
+scratch has internet access; the work machine reaches only the company network.

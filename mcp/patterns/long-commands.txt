@@ -1,0 +1,7 @@
+long-running commands
+triggers: a command that takes minutes or times out; running something in the background and waiting for it; slow builds
+
+exec stops a command after timeout_seconds (default 120). For anything longer:
+  - raise timeout_seconds (up to 3600), or
+  - exec with background: true, then jobs to check or wait on it.
+These machines are emulated RISC-V: expect compiles to take 10-50x longer than on a laptop.

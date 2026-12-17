@@ -1,0 +1,6 @@
+keep things for later
+triggers: saving a script, tool or finding for later sessions; where to keep things; what persists across calls
+
+/work on the work machine persists across sessions; scratch keeps nothing.
+  - scripts worth reusing: /work/bin (on PATH), with a usage line as their second line
+  - findings, quirks, how a task was done: an entry in /work/journal (format in /work/README)

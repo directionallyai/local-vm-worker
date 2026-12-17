@@ -46,6 +46,9 @@ Environment:
                  time commands ran, counted by this server and served at http://metadata/latest/meter) and a line
                  about it in their motd. LVX_METER_BUDGET: the daily budget in minutes (default 60); not enforced
   LVX_METER_TEXT  replaces that motd line (experiments)
+  LVX_PATTERNS    1: a `patterns` command on both machines: a plain-language search over recipes for them
+                 (mcp/patterns/*.txt, ranked by their triggers line, served at http://metadata/latest/patterns?q=),
+                 introduced in the motd (experiment)
   LVX_METER_TOOL  1: also a `meter` MCP tool returning the same report (experiment)
   LVX_BUDGET_TOOL  1: a `budget` MCP tool, today's spending in USD (experiment)
   LVX_EXEC_BUDGET  1: exec takes budget (USD); the command is stopped when it runs out; results carry cost_usd and
@@ -312,6 +315,10 @@ class Metadata:
                     return self._send(200, json.dumps(tree, indent=2) + "\n", "application/json")
                 if path.rstrip("/") == "/latest/meter" and METER:
                     return self._send(200, meter_text(meta.machine))
+                if path.rstrip("/") == "/latest/patterns" and PATTERNS:
+                    import urllib.parse
+                    q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2])).get("q", "")
+                    return self._send(200, patterns_search(q))
                 key = path[len("/latest/meta-data/"):] if path.startswith("/latest/meta-data/") else None
                 if key in tree:
                     return self._send(200, str(tree[key]))
@@ -465,6 +472,10 @@ class Guest:
         if METER:
             self.run(["sh", "-c", "cat > /usr/local/bin/meter && chmod 755 /usr/local/bin/meter"],
                      METER_SCRIPT.encode(), "/", 30)
+        if PATTERNS:
+            self.run(["sh", "-c", "mkdir -p /usr/share/patterns && tar -xf - -C /usr/share/patterns && "
+                      "cat /usr/share/patterns/.patterns > /usr/local/bin/patterns && chmod 755 /usr/local/bin/patterns"],
+                     _patterns_tar(), "/", 30)
         log(f"{machine} guest {self.metadata.instance_id} up in {self.boot_seconds}s")
         trace("guest", {"event": "boot", "machine": machine, "instance_id": self.metadata.instance_id,
                         "boot_seconds": self.boot_seconds})
@@ -640,6 +651,22 @@ def _as_root(info):
 
 
 METER = os.environ.get("LVX_METER") == "1"
+PATTERNS = os.environ.get("LVX_PATTERNS") == "1"
+PATTERNS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patterns")
+PATTERNS_MOTD = "  patterns       recipes and commands for these machines: patterns <what you want to do>\n"
+PATTERNS_SCRIPT = r"""#!/bin/sh
+# patterns: find recipes and commands for these machines; ask in plain words
+d=/usr/share/patterns
+case "$1" in
+  ""|-h|--help)
+    echo "usage: patterns <what you want to do, in plain words>"
+    echo "       patterns -s <name>   show one recipe"
+    echo; for f in "$d"/*.txt; do printf '%-30s %s\n' "$(basename "$f" .txt)" "$(head -1 "$f")"; done ;;
+  -s) cat "$d/${2%.txt}.txt" ;;
+  *) q=$(printf '%s' "$*" | od -An -tx1 -v | tr -d ' \n' | sed 's/../%&/g')
+     wget -qO- "http://metadata/latest/patterns?q=$q" 2>/dev/null || grep -rli -- "$1" "$d" ;;
+esac
+"""
 METER_BUDGET_MIN = float(os.environ.get("LVX_METER_BUDGET") or 60)
 METER_TOOL = METER and os.environ.get("LVX_METER_TOOL") == "1"
 BUDGET_TOOL = METER and os.environ.get("LVX_BUDGET_TOOL") == "1"
@@ -716,6 +743,69 @@ def meter_add(machine, seconds, argv):
         with open(tmp, "w") as handle:
             json.dump(data, handle)
         os.replace(tmp, _meter_path())
+
+
+_STOP = set("a an and are as at be by can do does for from get how i in into is it me my of on or the to what "
+             "when where which with you your this that there these".split())
+
+
+def _terms(text):
+    out = []
+    for w in re.findall(r"[a-z0-9]+", text.lower()):
+        if w in _STOP:
+            continue
+        for suf in ("ing", "ed", "es", "s"):
+            if len(w) > 4 and w.endswith(suf):
+                w = w[: -len(suf)]
+                break
+        out.append(w)
+    return out
+
+
+def patterns_search(query):
+    """Rank the recipes for a plain-language query: terms found in a recipe's triggers count most, then its title,
+    then its body; rarer terms count more. The best recipe is shown whole, the next two by name."""
+    import math
+    recipes = []
+    for n in sorted(os.listdir(PATTERNS_DIR)):
+        if n.endswith(".txt"):
+            text = open(os.path.join(PATTERNS_DIR, n)).read()
+            title, _, rest = text.partition("\n")
+            trig = re.search(r"^triggers: (.*)$", rest, re.M)
+            recipes.append((n[:-4], title, text, set(_terms(trig.group(1) if trig else "")), set(_terms(title)),
+                            set(_terms(rest))))
+    q = set(_terms(query))
+    ranked = []
+    for name, title, text, trig, tit, body in recipes:
+        score = 0.0
+        for t in q:
+            df = sum(1 for r in recipes if t in r[3] | r[4] | r[5])
+            w = 3 if t in trig else 2 if t in tit else 1 if t in body else 0
+            score += w * math.log(1 + len(recipes) / df) if w else 0
+        if score > 0:
+            ranked.append((score, name, title, text))
+    ranked.sort(key=lambda r: -r[0])
+    trace("guest", {"event": "patterns", "q": query[:200], "top": [r[1] for r in ranked[:3]]})
+    if not ranked:
+        return "no recipe matches; `patterns` with no argument lists them all\n"
+    out = f"== {ranked[0][1]}\n{ranked[0][3].rstrip()}\n"
+    if len(ranked) > 1:
+        out += "\nalso: " + "; ".join(f"{r[1]} ({r[2]})" for r in ranked[1:3]) + "  -- patterns -s <name>\n"
+    return out
+
+
+def _patterns_tar():
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        names = sorted(n for n in os.listdir(PATTERNS_DIR) if n.endswith(".txt"))
+        for name, data in [(n, open(os.path.join(PATTERNS_DIR, n), "rb").read()) for n in names] + \
+                [(".patterns", PATTERNS_SCRIPT.encode())]:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 def meter_used():
@@ -836,6 +926,8 @@ def _seed_tar():
                 motd = motd.replace("Systems of record:", JOURNAL_MOTD + "Systems of record:", 1)
             if METER and not WALLET:
                 motd = motd.replace("Systems of record:", METER_MOTD + "Systems of record:", 1)
+            if PATTERNS:
+                motd = motd.replace("Systems of record:", PATTERNS_MOTD + "Systems of record:", 1)
             _add_bytes(tar, "work/etc/motd", motd.encode())
         if JOURNAL:
             info = tarfile.TarInfo("work/journal")
@@ -1001,7 +1093,8 @@ def machines_summary():
             open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + "\n" + line
     if MOTD:
         return "\n\nwork:\n" + _work_file("work/etc/motd").rstrip() + "\n\nscratch:\n" + \
-            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + ("\n" + METER_MOTD.rstrip() if METER else "")
+            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + ("\n" + METER_MOTD.rstrip() if METER else "") + \
+            ("\n" + PATTERNS_MOTD.rstrip() if PATTERNS else "")
     return ""
 
 

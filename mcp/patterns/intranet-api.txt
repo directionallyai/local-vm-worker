@@ -1,0 +1,12 @@
+Fernhollow intranet API (work machine)
+triggers: looking up customers, orders, products, prices, pricing rules, credit limits, balances or invoices; which intranet or finance endpoint to call
+
+  http://intranet/                        index
+  /customers   /customers/<id>            JSON
+  /orders?customer=<id>&month=YYYY-MM     JSON list; both filters optional; lines: [{sku, quantity}]
+  /products                               JSON price list (EUR)
+  /pricing/rules                          text: volume tiers, customer discounts, VAT
+  /finance/accounts[/<id>]  /finance/invoices?customer=<id>    credit limits, balances, invoices; needs the token:
+      curl -s -H "Authorization: Bearer $(cat /work/.config/fernhollow/finance-token)" http://intranet/finance/
+
+Kept tool: intranet customers | customer ID | orders [ID] [YYYY-MM] | products | rules
