@@ -41,6 +41,7 @@ Environment:
   LVX_JOURNAL    1: the work machine has a lab journal (/work/journal, described in the README, one seeded
                  entry); the server instructions and login ask agents to keep it. machine: the journal, README
                  and login line, but not the sentence in the server instructions
+  LVX_JOURNAL_TEXT  replaces that sentence (experiments)
   LVX_JOBS       1 (default): exec takes background:true (returns a job id at once), a jobs tool lists and waits for
                  them; 0: neither. To 2026-07-28 clients that declare the tasks extension, a background exec comes
                  back as a task (resultType "task"; tasks/get, tasks/cancel), so the client tracks it itself
@@ -619,7 +620,9 @@ def _as_root(info):
 
 JOURNAL = os.environ.get("LVX_JOURNAL") in ("1", "machine")
 JOURNAL_PITCH = os.environ.get("LVX_JOURNAL") == "1"
-JOURNAL_INSTRUCTIONS = " Journal your activities for later reuse; the machines contain instructions for lab journal writing."
+JOURNAL_INSTRUCTIONS = " " + (os.environ.get("LVX_JOURNAL_TEXT") or
+                             "Journal your activities for later reuse, and check the journal for earlier work; the machines "
+                             "contain instructions for lab journal writing.")
 JOURNAL_MOTD = "  lab journal    /work/journal; how to write entries: /work/README\n"
 JOURNAL_README = """  /work/journal    lab journal: one file per session, YYYY-MM-DD-<topic>.md. Note what you were asked,
                    where the answers were, what worked and what didn't, and what's worth turning into a

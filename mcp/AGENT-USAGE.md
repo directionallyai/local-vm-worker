@@ -564,6 +564,26 @@ them back is not the goal: the journal is a record for later processing, not a m
 Sonnet and Opus still read an entry and reused its script when a task repeated (the monthly revenue report); Haiku
 never read one.
 
+### 6.7 Writing and access in one sentence (17 Dec 2026)
+
+The installed setup (Stop hook + `LVX_JOURNAL=1`), §6.5's 14-task day, 5 shuffled orders per model. Arm F changes the
+instructions sentence to "Journal your activities for later reuse, and check the journal for earlier work; the
+machines contain instructions for lab journal writing." Arm G keeps "Journal your activities for later reuse; the
+machines contain instructions for lab journal writing." The hook's wording is the same in both.
+
+| | F: write + check | G: write |
+|---|---|---|
+| Entries written | 119 | 103 |
+| Work tasks journaled | 79/96 (82%) | 81/93 (87%) |
+| Local tasks journaled | 40/95 | 21/94 |
+| Journal reads per session, Haiku / Sonnet / Opus | 1.2 / 1.8 / 3.4 | 0.8 / 2.2 / 2.8 |
+| Sessions that read the journal | 13/15 | 12/15 |
+| Correctness | 195/210 | 196/210 |
+
+Reading leans up (2.1 vs 1.9 per session; Haiku and Opus up, Sonnet slightly down), writing holds, and correctness is
+unchanged. With 5 sessions per model these are leans, not proven effects; nothing points against the new sentence, so
+it became the default. `LVX_JOURNAL_TEXT` replaces it for experiments.
+
 ## 7. What we changed, and what each change taught us
 
 | Change | Effect | Lesson |
