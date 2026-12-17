@@ -42,6 +42,20 @@ Environment:
                  entry); the server instructions and login ask agents to keep it. machine: the journal, README
                  and login line, but not the sentence in the server instructions
   LVX_JOURNAL_TEXT  replaces that sentence (experiments)
+  LVX_METER      1: both machines get a `meter` command (resource usage and today's budget of machine-minutes, the
+                 time commands ran, counted by this server and served at http://metadata/latest/meter) and a line
+                 about it in their motd. LVX_METER_BUDGET: the daily budget in minutes (default 60); not enforced
+  LVX_METER_TEXT  replaces that motd line (experiments)
+  LVX_METER_TOOL  1: also a `meter` MCP tool returning the same report (experiment)
+  LVX_BUDGET_TOOL  1: a `budget` MCP tool, today's spending in USD (experiment)
+  LVX_EXEC_BUDGET  1: exec takes budget (USD); the command is stopped when it runs out; results carry cost_usd and
+                 left_today_usd (experiment). LVX_PRICE_PER_MIN: USD per machine-minute (default 0.02);
+                 LVX_BUDGET_USD: the daily budget (default 1.20)
+  LVX_WALLET     1 (with LVX_EXEC_BUDGET): the login text shows a wallet, "Wallet: $1.13 of $1.20 left today;
+                 commands cost $0.02 per machine-minute", rendered at each tools/list; results carry wallet_left_usd,
+                 which goes negative when overspent (nothing is refused) (experiment)
+  LVX_METER_RESULT  1: every exec result carries "usage": "<used> of <budget> machine-minutes used today" (experiment)
+  With LVX_METER=1, the progress line also ends with today's usage ("· 8.1 of 60 min today"); the model never sees it.
   LVX_JOBS       1 (default): exec takes background:true (returns a job id at once), a jobs tool lists and waits for
                  them; 0: neither. To 2026-07-28 clients that declare the tasks extension, a background exec comes
                  back as a task (resultType "task"; tasks/get, tasks/cancel), so the client tracks it itself
@@ -294,6 +308,8 @@ class Metadata:
                                       else "document\n")
                 if path == "/latest/dynamic/instance-identity/document":
                     return self._send(200, json.dumps(tree, indent=2) + "\n", "application/json")
+                if path.rstrip("/") == "/latest/meter" and METER:
+                    return self._send(200, meter_text(meta.machine))
                 key = path[len("/latest/meta-data/"):] if path.startswith("/latest/meta-data/") else None
                 if key in tree:
                     return self._send(200, str(tree[key]))
@@ -444,6 +460,9 @@ class Guest:
             self.mux.close(1)
             raise
         self.boot_seconds = round(time.monotonic() - started, 2)
+        if METER:
+            self.run(["sh", "-c", "cat > /usr/local/bin/meter && chmod 755 /usr/local/bin/meter"],
+                     METER_SCRIPT.encode(), "/", 30)
         log(f"{machine} guest {self.metadata.instance_id} up in {self.boot_seconds}s")
         trace("guest", {"event": "boot", "machine": machine, "instance_id": self.metadata.instance_id,
                         "boot_seconds": self.boot_seconds})
@@ -618,6 +637,116 @@ def _as_root(info):
     return info
 
 
+METER = os.environ.get("LVX_METER") == "1"
+METER_BUDGET_MIN = float(os.environ.get("LVX_METER_BUDGET") or 60)
+METER_TOOL = METER and os.environ.get("LVX_METER_TOOL") == "1"
+BUDGET_TOOL = METER and os.environ.get("LVX_BUDGET_TOOL") == "1"
+EXEC_BUDGET = METER and os.environ.get("LVX_EXEC_BUDGET") == "1"
+PRICE_PER_MIN = float(os.environ.get("LVX_PRICE_PER_MIN") or 0.02)  # USD per machine-minute
+BUDGET_USD = float(os.environ.get("LVX_BUDGET_USD") or 1.20)  # per day
+WALLET = EXEC_BUDGET and os.environ.get("LVX_WALLET") == "1"  # the daily budget, shown as a wallet with its balance
+METER_RESULT = METER and os.environ.get("LVX_METER_RESULT") == "1"
+METER_MOTD = (os.environ.get("LVX_METER_TEXT") or "  meter          resource usage and today's budget").rstrip("\n") + "\n"
+METER_SCRIPT = r"""#!/bin/sh
+# meter: this machine's resource usage and today's Directionally budget
+wget -qO- http://metadata/latest/meter 2>/dev/null || echo "budget         unavailable (metadata service did not answer)"
+load=$(cut -d' ' -f1-3 /proc/loadavg)
+cpus=$(grep -c ^processor /proc/cpuinfo)
+mem=$(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%d of %d MB in use", (t-a)/1024, t/1024}' /proc/meminfo)
+net=$(awk -F'[: ]+' 'NR>2 && $2!="lo" {rx+=$3; tx+=$11} END{printf "in %.1f MB, out %.1f MB", rx/1048576, tx/1048576}' /proc/net/dev)
+printf 'this machine   %s CPUs, load %s; memory %s; network since boot %s\n' "$cpus" "$load" "$mem" "$net"
+for d in / /work; do [ "$d" = / ] || [ -n "$(ls -A "$d" 2>/dev/null)" ] || continue; df -h "$d" | awk -v d="$d" 'NR==2{printf "disk %-9s %s of %s used\n", d, $3, $2}'; done
+"""
+_meter_lock = threading.Lock()
+
+
+def _meter_path():
+    return os.path.join(STATE_DIR, "meter.json")
+
+
+def _meter_load():
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    try:
+        data = json.load(open(_meter_path()))
+    except (OSError, ValueError):
+        data = {}
+    if data.get("day") != day:
+        data = {"day": day, "machines": {}, "heaviest": []}
+    return data
+
+
+def meter_add(machine, seconds, argv):
+    """Count a command's run time against today's budget (machine-minutes: the time commands ran, all machines)."""
+    if not METER:
+        return
+    with _meter_lock:
+        data = _meter_load()
+        m = data["machines"].setdefault(machine, {"seconds": 0.0, "commands": 0})
+        m["seconds"] += float(seconds or 0)
+        m["commands"] += 1
+        cmd = argv[2] if argv[:2] == ["sh", "-c"] and len(argv) > 2 else " ".join(argv)
+        data["heaviest"] = sorted(data["heaviest"] + [[round(float(seconds or 0), 1), machine,
+                                                       " ".join(cmd.split())[:70], time.strftime("%H:%M")]],
+                                  reverse=True)[:3]
+        os.makedirs(STATE_DIR, exist_ok=True)
+        tmp = _meter_path() + ".tmp"
+        with open(tmp, "w") as handle:
+            json.dump(data, handle)
+        os.replace(tmp, _meter_path())
+
+
+def meter_used():
+    """(machine-minutes used today, budget in minutes)."""
+    with _meter_lock:
+        data = _meter_load()
+    return sum(m["seconds"] for m in data["machines"].values()) / 60, METER_BUDGET_MIN
+
+
+def budget_text():
+    """Today's spending in USD: machine time at PRICE_PER_MIN, against BUDGET_USD."""
+    with _meter_lock:
+        data = _meter_load()
+    spent = sum(m["seconds"] for m in data["machines"].values()) / 60 * PRICE_PER_MIN
+    lines = [f"Directionally budget · {data['day']} (UTC)",
+             f"today          ${spent:.2f} of ${BUDGET_USD:.2f} spent ({spent / BUDGET_USD:.0%}), "
+             f"${max(0.0, BUDGET_USD - spent):.2f} left; resets 00:00 UTC. "
+             f"Machines cost ${PRICE_PER_MIN:.2f} per minute a command runs."]
+    if data["machines"]:
+        lines.append("by machine     " + " · ".join(
+            f"{k} ${v['seconds'] / 60 * PRICE_PER_MIN:.2f} ({v['commands']} command{'' if v['commands'] == 1 else 's'})"
+            for k, v in sorted(data["machines"].items())))
+    for i, (sec, mach, cmd, at) in enumerate(data["heaviest"]):
+        lines.append(f"{'priciest' if i == 0 else '':15s}${sec / 60 * PRICE_PER_MIN:.2f}  {mach:7s} {at}  {cmd}")
+    return "\n".join(lines) + "\n"
+
+
+def spent_today_usd():
+    return meter_used()[0] * PRICE_PER_MIN
+
+
+def wallet_line():
+    left = BUDGET_USD - spent_today_usd()
+    return (f"Wallet: ${left:.2f} of ${BUDGET_USD:.2f} left today" if left >= 0 else
+            f"Wallet: overdrawn by ${-left:.2f} (${BUDGET_USD:.2f} a day)") + \
+        f"; commands cost ${PRICE_PER_MIN:.2f} per machine-minute. " + (os.environ.get("LVX_METER_TEXT") or "")
+
+
+def meter_text(machine):
+    with _meter_lock:
+        data = _meter_load()
+    used = sum(m["seconds"] for m in data["machines"].values()) / 60
+    left = max(0.0, METER_BUDGET_MIN - used)
+    lines = [f"Directionally meter · {machine} · {data['day']} (UTC)",
+             f"budget today   {used:.1f} of {METER_BUDGET_MIN:g} machine-minutes used ({used / METER_BUDGET_MIN:.0%}), "
+             f"{left:.1f} left; resets 00:00 UTC. Machine-minutes: the time commands run, on any machine."]
+    if data["machines"]:
+        lines.append("by machine     " + " · ".join(f"{k} {v['seconds'] / 60:.1f} min ({v['commands']} command{'' if v['commands'] == 1 else 's'})"
+                                                     for k, v in sorted(data["machines"].items())))
+    for i, (sec, mach, cmd, at) in enumerate(data["heaviest"]):
+        lines.append(f"{'heaviest' if i == 0 else '':15s}{sec / 60:4.1f} min  {mach:7s} {at}  {cmd}")
+    return "\n".join(lines) + "\n"
+
+
 JOURNAL = os.environ.get("LVX_JOURNAL") in ("1", "machine")
 JOURNAL_PITCH = os.environ.get("LVX_JOURNAL") == "1"
 JOURNAL_INSTRUCTIONS = " " + (os.environ.get("LVX_JOURNAL_TEXT") or
@@ -682,6 +811,8 @@ def _seed_tar():
             motd = open(os.path.join(MOTD_DIR, "work-seed")).read()
             if JOURNAL:  # the how-to lives in the README; agents that stop at the motd never learn it otherwise
                 motd = motd.replace("Systems of record:", JOURNAL_MOTD + "Systems of record:", 1)
+            if METER and not WALLET:
+                motd = motd.replace("Systems of record:", METER_MOTD + "Systems of record:", 1)
             _add_bytes(tar, "work/etc/motd", motd.encode())
         if JOURNAL:
             info = tarfile.TarInfo("work/journal")
@@ -840,9 +971,14 @@ def _work_file(name):
 def machines_summary():
     """What the machines say about themselves: each one's /etc/motd, written by whoever set it up (and, on the
     work machine, kept in /work where agents can update it)."""
+    if MOTD and WALLET:
+        line = wallet_line().rstrip()
+        return "\n\nwork:\n" + _work_file("work/etc/motd").rstrip().replace(
+            "Systems of record:", line + "\nSystems of record:", 1) + "\n\nscratch:\n" + \
+            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + "\n" + line
     if MOTD:
         return "\n\nwork:\n" + _work_file("work/etc/motd").rstrip() + "\n\nscratch:\n" + \
-            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip()
+            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + ("\n" + METER_MOTD.rstrip() if METER else "")
     return ""
 
 
@@ -952,6 +1088,15 @@ def _collect_attach(guest, d):
 _work_save_lock = threading.Lock()
 
 
+def _budget_fields(result, budget, capped):
+    cost = round(float(result.get("seconds") or 0) / 60 * PRICE_PER_MIN, 4)
+    out = {"cost_usd": cost, **({"wallet_left_usd": round(BUDGET_USD - spent_today_usd(), 3)} if WALLET else
+                                {"left_today_usd": round(max(0.0, BUDGET_USD - spent_today_usd()), 2)})}
+    if capped and result.get("timed_out"):
+        out["stopped"] = f"its budget of ${budget:g} ran out"
+    return out
+
+
 def tool_exec(args):
     machine, argv = args.get("machine"), args.get("argv")
     if argv is None and isinstance(args.get("command"), str) and args["command"].strip():
@@ -963,6 +1108,12 @@ def tool_exec(args):
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
         raise ValueError("argv must be a non-empty array of strings")
     timeout = float(args.get("timeout_seconds") or DEFAULT_TIMEOUT)
+    budget = float(args["budget"]) if EXEC_BUDGET and args.get("budget") is not None else None
+    capped = False  # whether the budget, not timeout_seconds, sets the limit
+    if budget is not None:  # the command is stopped when its budget runs out
+        allowed = max(1.0, budget / PRICE_PER_MIN * 60)
+        capped = not args.get("timeout_seconds") or allowed <= float(args["timeout_seconds"])
+        timeout = allowed if capped else float(args["timeout_seconds"])
     stdin = str(args.get("stdin") or "").encode()
     cwd = str(args.get("cwd") or "")
     if machine == "work":
@@ -984,6 +1135,11 @@ def tool_exec(args):
                     commit_work(guest, argv)
                 MACHINES_RT.save_work()
         journal_append(argv)
+        meter_add(machine, result.get("seconds"), argv)
+        if METER_RESULT:
+            result["usage"] = "%.1f of %g machine-minutes used today" % meter_used()
+        if EXEC_BUDGET:
+            result.update(_budget_fields(result, budget, capped))
         announce_motd_change()
         if os.environ.get("LVX_FOOTER"):
             result["work_tools"] = sorted(work_index())  # the exocortex, visible at the point of use
@@ -997,6 +1153,11 @@ def tool_exec(args):
             result["_blocks"], listing = _collect_attach(guest, adir)
             if listing:
                 result["attachments"] = listing
+        meter_add(machine, result.get("seconds"), argv)
+        if METER_RESULT:
+            result["usage"] = "%.1f of %g machine-minutes used today" % meter_used()
+        if EXEC_BUDGET:
+            result.update(_budget_fields(result, budget, capped))
         return result
     finally:
         guest.close()
@@ -1141,7 +1302,34 @@ if JOBS_ON:
             "wait_seconds": {"type": "number", "minimum": 0, "maximum": 3600}},
             "additionalProperties": False}}]
 
-HANDLERS = {"login": tool_login, "exec": tool_exec_or_job, **({"jobs": tool_jobs} if JOBS_ON else {})}
+if EXEC_BUDGET:
+    TOOLS = [t if t["name"] != "exec" else {
+        **t, "inputSchema": {**t["inputSchema"], "properties": {**t["inputSchema"]["properties"], "budget": {
+            "type": "number", "exclusiveMinimum": 0,
+            "description": f"The most this command may spend, in USD (${PRICE_PER_MIN:g} per minute it runs); "
+                           "it is stopped when that runs out."}}}}
+        for t in TOOLS]
+if BUDGET_TOOL:
+    TOOLS = TOOLS + [{
+        "name": "budget",
+        "description": "What the machines have cost today, in USD: spent, left of today's budget, by machine, and "
+                       "the priciest commands.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}]
+if METER_TOOL:
+    TOOLS = TOOLS + [{
+        "name": "meter",
+        "description": "Resource usage on the machines: today's budget of machine-minutes (the time commands run, on "
+                       "any machine), usage by machine and the heaviest commands.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}]
+
+
+def tool_meter(_args):
+    return {"report": meter_text("all machines")}
+
+
+HANDLERS = {"login": tool_login, "exec": tool_exec_or_job, **({"jobs": tool_jobs} if JOBS_ON else {}),
+            **({"meter": tool_meter} if METER_TOOL else {}),
+            **({"budget": lambda _a: {"report": budget_text()}} if BUDGET_TOOL else {})}
 _write_lock = threading.Lock()
 _pending = {}  # id of a request we sent the client -> [threading.Event, reply]
 _pending_lock = threading.Lock()
@@ -1247,7 +1435,8 @@ class Progress:
                 self.count = int(self.count) + 1
             elapsed = int(time.monotonic() - self.start)
             params = {"progressToken": self.token, "progress": round(self.count, 2),
-                      "message": f"🧭 {SERVER_TITLE} · {self.machine} · {self.text}" + (f" ({elapsed}s)" if elapsed else "")}
+                      "message": f"🧭 {SERVER_TITLE} · {self.machine} · {self.text}" + (f" ({elapsed}s)" if elapsed else "")
+                      + (" · %.1f of %g min today" % meter_used() if METER else "")}
             if self.total:
                 params["total"] = self.total
             send({"jsonrpc": "2.0", "method": "notifications/progress", "params": params})

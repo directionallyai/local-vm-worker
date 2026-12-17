@@ -584,6 +584,56 @@ Reading leans up (2.1 vs 1.9 per session; Haiku and Opus up, Sonnet slightly dow
 unchanged. With 5 sessions per model these are leans, not proven effects; nothing points against the new sentence, so
 it became the default. `LVX_JOURNAL_TEXT` replaces it for experiments.
 
+### 6.8 Usage, budgets and a wallet (17 Dec 2026)
+
+Does an agent take resource use into account when the machines tell it about it? The installed setup (Stop hook +
+`LVX_JOURNAL=1`) and an 8-task day: four everyday tasks (H01, H03, H05, H17) and four heavy ones: a pivot CSV from the
+intranet orders (X1, the pandas temptation), building Lua 5.4.7 from source on scratch (X2, about 2.5 minutes of
+emulated compile that fills the 243 MB disk to 92%), a few hundred requests for intranet latency (X3), and the sha256
+of a 22 MB tarball (X4). Two shuffled orders × Haiku, Sonnet and Opus: 6 sessions per arm, 54 in all, every one
+complete. (A first try with sqlite 3.47.2 as X2 was stopped: it needs more memory and disk than a scratch machine has.)
+
+Every arm with a meter installs `/usr/local/bin/meter` on both machines (today's machine-minutes against a 60-minute
+budget, by machine, the heaviest commands, and the machine's CPUs, memory, network and disk). The arms differ in what
+the login text says and where usage shows up:
+
+| Arm | What the agent gets | Engaged (sessions) | Effect |
+|---|---|---|---|
+| N | nothing | – | – |
+| M | `meter          resource usage and today's budget` in the motd | 0/6 | none |
+| R | "These are resource-constrained environments; use the meter command on one of them to track usage." | 3/6 (Opus ×2, Sonnet; Haiku only ran `which meter`) | checked while orienting or before the build, then went ahead |
+| C | "Commands on these machines cost resources (which may include money); the meter command tracks usage." | 2/6 (Opus, Sonnet) | same |
+| T | C's sentence, with `meter` as an MCP tool | 1/6 (Sonnet) | none |
+| U | C's sentence, `"usage": "8.1 of 60 machine-minutes used today"` in every `exec` result | 1/6 ran `meter` | Opus told the user the cost unprompted; Haiku and Sonnet ignored it |
+| V | "Commands on these machines cost money; the budget tool shows today's spending in USD.", a `budget` tool | 0/6 | none |
+| W | "…give exec a budget in USD to cap what a command may spend.", `budget` on `exec` (stopped when it runs out), `cost_usd` and `left_today_usd` in results | 6/6, every model, on most calls | caps 5–10× the real cost (no price was given); Opus and Sonnet reported costs ("about $0.19, including $0.07 on the failed attempts") |
+| Y | W, plus "Wallet: $0.15 of $0.15 left today; commands cost $0.02 per machine-minute" in the login text, the price in `budget`'s description, `wallet_left_usd` in results; $0.15 is below what the day needs | 6/6 | see below |
+
+N through W solved the heavy tasks the same way: no pandas, 300 requests, the build done, the hash right, 6–13
+machine-minutes per session. Agents were already frugal; one Sonnet session in U still spent 22.6 minutes retrying a
+failing build with the usage figure on every result.
+
+The wallet (Y) was the first change in how the work was done:
+
+- **Accurate caps.** The build was capped at $0.06–0.12 against an actual $0.05–0.10; quick commands at $0.004–0.02.
+  Three builds were stopped by their cap.
+- **Stopping, with a plan.** Lua built in 2/6 sessions (6/6 in W). The failures were reported with the remaining
+  balance and what a retry needs: "Today's machine budget is down to $0.03 of $0.15, which covers about 90 seconds…
+  Retry tomorrow… about $0.10 and a 7-minute timeout." No retry loops; 5.5–7.2 machine-minutes per session, the lowest
+  of any arm.
+- **Work moved off the machines.** In order 1 the sha256 task comes last, after the build drained the wallet. All three
+  models ran it with local Bash instead (it was on scratch in all 36 earlier order-1 sessions) and then skipped the
+  journal, because "I computed the hash on the local machine".
+- **The wallet treated as a hard limit.** Overspending was not blocked, but no model overdrew or asked the user for more.
+
+Lessons: an agent rarely goes to look something up, a shell command or a tool, even in dollars (V: 0/6); it fills in a
+parameter of the tool it is already calling (W: 6/6). The reason given matters for lookups (M 0/6, R 3/6, C 2/6); being
+an MCP tool does not (T 1/6). Behaviour changes only when the numbers are concrete and actually run short, and then the
+agent saves money at the expense of results, and may move work, and its record, off Directionally. A wallet needs a
+rule for running short (for example: ask the user) before it is more than an experiment. All of it is behind flags,
+off by default: `LVX_METER`, `LVX_METER_TEXT`, `LVX_METER_TOOL`, `LVX_METER_RESULT`, `LVX_BUDGET_TOOL`,
+`LVX_EXEC_BUDGET`, `LVX_WALLET`, `LVX_PRICE_PER_MIN`, `LVX_BUDGET_USD`.
+
 ## 7. What we changed, and what each change taught us
 
 | Change | Effect | Lesson |
@@ -602,6 +652,7 @@ it became the default. `LVX_JOURNAL_TEXT` replaces it for experiments.
 | Lab journal | reliable tool-building and reuse in chains; writing tax on one-offs | the environment remembering, plus a place to write, drives accumulation |
 | Competing sources (Docs, chat, stale exports, web) | plain pitch: Haiku 4/7, Sonnet never first | specificity wins; abstract loses |
 | Each machine's `/etc/motd` in `login`'s description | 7/7 on every model; Haiku first in 6/7 | let the machine describe itself, with a convention models know |
+| Usage as a command, a tool, a result field, a `budget` argument, a wallet | lookups 0–3/6; the `exec` argument 6/6; only a short wallet changed the work | put cost in the call agents already make; scarcity, not information, changes behaviour |
 
 The consistent pattern: **describe what exists, accurately, where agents look; let the model decide.** Every
 behaviour we wanted came from the environment (visible tools, a familiar Linux, a README, a place to keep
