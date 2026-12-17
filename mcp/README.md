@@ -20,6 +20,25 @@ and in tool names (`mcp__directionally__exec`), which is where the user sees tha
 | `exec(machine, command, stdin?, timeout_seconds?, background?)` | `command` is a shell string (`sh -c`) or an argv array. Returns `exit_code`, `stdout`, `stderr`, `timed_out`, `error`. With `background: true` it returns `{job, status: "running"}` at once and the command keeps running (default timeout 1 h). |
 | `jobs(job?, wait_seconds?)` | Background jobs: machine, command, status (`running`, `completed`, `failed`), exit code, last 4 KB of stdout/stderr. With `job`, one job; with `wait_seconds`, waits up to that long for it to finish. |
 
+## Protocol
+
+The server speaks both eras, chosen per request:
+- **2026-07-28** (stateless). `server/discover` returns the supported versions, capabilities and instructions. Each request
+  carries its version and client capabilities in `_meta`, and every result has `resultType`. Tool-list changes go
+  to `subscriptions/listen` streams. The server never sends requests on stdout, so the elicitation relay is off for
+  these clients.
+- **2025-11-25 and earlier.** `initialize` handshake, as before.
+
+**Tasks extension** (`io.modelcontextprotocol/tasks`, SEP-2663). If the client declares it on a `tools/call`, a
+`background: true` exec comes back as a task (`resultType: "task"`). `tasks/get` then returns the finished
+`CallToolResult`, and `tasks/cancel` stops tracking it. Subscribers get `notifications/tasks`. With
+`LVX_TASK_AFTER=<seconds>`, any exec still running after that long becomes a task too. Clients without the
+extension get a job id, which `jobs` reports on.
+
+Claude Code 2.1.348 speaks 2026-07-28 to this server. It declares the tasks extension on `server/discover`,
+`tools/list` and `subscriptions/listen`, but not on `tools/call`, at least in headless `-p` mode. So far it
+therefore always gets plain results and job ids.
+
 ## Machines
 
 lvx is pitched to the agent as "a place where you can do things with more capability than on this computer"
