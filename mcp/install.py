@@ -5,9 +5,9 @@
   python3 install.py --uninstall  remove both
 
 Two things are written, both in user scope:
-  1. The MCP server, via `claude mcp add -s user directionally -e LVX_JOURNAL=machine -- python3 -I <server.py>`.
-     LVX_JOURNAL=machine gives the work machine its lab journal (README, login line) without a journal sentence in
-     the server instructions: the hook below asks instead.
+  1. The MCP server, via `claude mcp add -s user directionally -e LVX_JOURNAL=1 -- python3 -I <server.py>`.
+     LVX_JOURNAL=1 gives the work machine its lab journal (README, login line) and one sentence about it in the
+     server instructions; the hook below asks again after each turn that used tools.
   2. A Stop hook in Claude Code's settings.json (~/.claude/settings.json, or $CLAUDE_CONFIG_DIR/settings.json):
      `python3 -I <hook.py> stop`, see hook.py. The file is merged, never rewritten wholesale: other keys and hooks
      are kept, an entry this installer wrote earlier is replaced (also after the folder moved), and a file that
@@ -24,7 +24,7 @@ NAME = "directionally"
 HERE = os.path.dirname(os.path.realpath(__file__))
 SERVER = os.path.realpath(os.path.join(HERE, "server.py"))
 HOOK = os.path.realpath(os.path.join(HERE, "hook.py"))
-SERVER_ENV = {"LVX_JOURNAL": "machine"}
+SERVER_ENV = {"LVX_JOURNAL": "1"}
 HOOK_TIMEOUT = 10  # seconds; the hook only reads stdin and the transcript
 
 

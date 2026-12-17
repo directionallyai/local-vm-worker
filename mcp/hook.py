@@ -6,9 +6,9 @@ with a reason, so Claude continues for one more turn after its answer is already
 keeps it from asking twice. A turn without tool calls ("what is 2+2?") is left alone. Any failure is silent: a
 hook must never disturb a session.
 
-In the evaluation (AGENT-USAGE.md §6.5) this hook, with no journal sentence in the server instructions, started a
-journal in 15 of 15 long sessions and journaled more work tasks than the sentence did; Haiku and Sonnet also
-journaled about two thirds of their local tasks.
+In the evaluation (AGENT-USAGE.md §6.5, §6.6) this hook started a journal in every long session, journaled more work
+tasks than the journal sentence in the server instructions alone, and had Haiku and Sonnet journal most of their
+local tasks too. install.py keeps the sentence as well: it costs a few tokens and hurt nothing measurable.
 """
 import json
 import sys

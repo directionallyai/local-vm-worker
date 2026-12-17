@@ -540,6 +540,11 @@ turn after it. Cost per session stayed within about 10% of arm A.
 `install.py` ships B: it journals the most. E is a one-line change in `hook.py` if the notice turns out to matter more
 than the extra entries.
 
+Later the same day `install.py` went to B plus the sentence (`LVX_JOURNAL=1`), the setup of arm C. The sentence costs
+about 30 tokens and changed nothing measurable on work tasks with the hook (86% vs 87%). It may bring back some reading:
+Sonnet read the journal 2.0 times per session with it, 1.4 without. It also tells clients that have no hook about the
+journal. Sonnet's lower local count in C (11 vs 20) is within the noise of 5 sessions.
+
 ### 6.6 Two days with the installed hook (17 Dec 2026)
 
 The §5.8 two-day setup (14 tasks, then 8 on the same work machine), 2 runs per model and arm. Arm "hook" is what

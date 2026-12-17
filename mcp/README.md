@@ -9,7 +9,7 @@ python3 -I smoke.py      # end-to-end check
 python3 install.py        # registers the server with Claude Code and adds its Stop hook (--uninstall removes both)
 ```
 
-`install.py` runs `claude mcp add -s user directionally -e LVX_JOURNAL=machine -- python3 -I server.py` and merges
+`install.py` runs `claude mcp add -s user directionally -e LVX_JOURNAL=1 -- python3 -I server.py` and merges
 one Stop hook into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`), keeping every other key and hook. The hook
 (`hook.py stop`) asks Claude, once and only after a turn that used tools, to journal anything worth keeping; it runs
 after the answer is on screen. Without the installer: `claude mcp add directionally -- python3 -I "$PWD/server.py"`.
