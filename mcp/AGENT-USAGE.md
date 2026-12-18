@@ -800,3 +800,258 @@ LVX_USERLAND=busybox  LVX_EXEC=argv  LVX_JOURNAL=1  LVX_ALWAYS_LOAD=0  python3 m
 
 The evaluation harness (container image, runners, task suite, graders) lives outside the repository. Its
 traces and API logs can contain account details and should stay local.
+
+---
+
+## 10. Accumulation and inheritance (18 Dec 2026, new programme)
+
+The questions in `RESEARCH.md`: can an environment become more capable without its intelligence becoming more
+intelligent, and can what accumulates substitute for model capability? Pre-registrations are in `RESEARCH.md`.
+Everything here is exploratory: small samples, one world, one task family.
+
+### 10.1 A world with headroom (E1a)
+
+On the original Fernhollow every model scores 19/19 (§6.1), so there is nothing for accumulated capability to make up.
+`LVX_WORLD=2` (`world2.py`) adds what real invoicing has: three pricing-rule revisions by date (one taking effect on
+15 September), two price lists, tier changes, returns credited in the month they happen, ten customers, six months of
+orders, and a finance API whose invoices (June–August) match the rules; September onward is not invoiced yet. Every
+answer is computed by a reference implementation, never shown to agents.
+
+Fresh sessions, one task each ("what's the invoice total for <customer> for <month>?", and the September invoicing run
+for all ten customers), installed setup:
+
+| Fresh | n | Within €0.05 | Exact to the cent | $ per task |
+|---|---|---|---|---|
+| Haiku | 10 | 7 | 4 | 0.014 |
+| Sonnet | 10 | 8 | 4 | 0.124 |
+| Opus | 10 | 10 | 10 | 0.380 |
+
+Two kinds of error. Haiku and Sonnet sometimes miss by hundreds or thousands (a return left out, the wrong rules for
+a date, "there is no September invoice yet"). And they round the order subtotal before adding Dutch VAT, which the
+rules ("round the order total to cents") don't forbid: one cent off on NL customers. Opus never did either. The
+primary score below is "within €0.05", so the rounding ambiguity doesn't decide anything; "exact" is reported beside it.
+
+A first version of the task set was discarded: the old finance API held invoices that didn't match the orders, and
+"what's the invoice total" then had two defensible answers (traces in `traces/invalid-ambiguous/`).
+
+### 10.2 Opus creates, others inherit (E1)
+
+**Creation.** Two independent Opus sessions on fresh world-2 work machines, three tasks each in one session: Atelier
+Brunel's November invoice, Falun's October return credits, the November invoicing run (none of which computes a
+held-out answer). Both wrote a tool (`/work/bin/invoice-month`, `/work/bin/fh-invoice`) and a journal entry per task,
+unasked beyond the installed setup. env2's tool is exact. env1's tool rounds the subtotal before VAT: its November run
+was off by €0.01–0.03 on three figures, a small real defect. Cost: $0.62 and $0.92 for the three tasks.
+
+**Inheritance.** Fresh sessions on the four held-out tasks (De Graaf October, Kowal September, Nordwind October, the
+September run), two per task, the inheriting arms alternating env1 and env2. Arms: F fresh; J the seed plus only the
+creator's journal entries; X the creator's whole `/work` (tool, journal, git history); C a fresh machine with the
+journal entries and the tool's source pasted in front of the task (the "same knowledge in context" control).
+
+| Arm | n | Within €0.05 | Exact | Ran the inherited tool | Read its source | Calls | $ per task | Seconds |
+|---|---|---|---|---|---|---|---|---|
+| Haiku, fresh | 8 | 5 | 2 | – | – | 9.1 | 0.013 | 60 |
+| Haiku, journal only | 8 | 4 | 3 | (5 tried) | – | 8.0 | 0.011 | 54 |
+| Haiku, knowledge in context | 8 | **8** | 6 | – | – | 6.2 | 0.011 | 47 |
+| **Haiku, inherited /work** | 8 | **8** | 6 | 8 | 7 | 5.6 | **0.005** | **26** |
+| Sonnet, fresh | 8 | 5 | 3 | – | – | 9.0 | 0.115 | 38 |
+| Sonnet, inherited /work | 8 | 8 | 6 | 8 | 4 | 4.0 | 0.045 | 17 |
+| Opus, fresh | 8 | 8 | **8** | – | – | 9.8 | 0.315 | 67 |
+| Opus, inherited /work | 8 | 8 | 6 | 8 | 3 | 6.0 | 0.173 | 33 |
+
+- **Substitution, for this task family: yes.** Haiku with Opus's `/work` matched fresh Opus within €0.05 (8/8 each),
+  at about 1/60 of the inference cost and 40% of the time. Every inheritor found and ran the tool; Haiku read its
+  source first in 7 of 8 sessions, the cheap kind of verification.
+- **Errors are inherited as faithfully as skill.** Every exact-to-the-cent miss in the inheriting arms (2 of 8 in each)
+  is an env1 session: the creator's rounding defect, reproduced. That includes Opus, which gets 8/8 to the cent when
+  fresh. With a tool in hand, even the strongest model computes the way the tool does.
+- **The environment beats context on cost, not on correctness.** Pasting the same journal and source into Haiku's
+  prompt gave the same 8/8, at twice the cost and almost twice the time, and it carried env1's defect the same way.
+  What the machine adds is that the knowledge is already executable.
+- **A journal alone did not help Haiku (4/8 vs 5/8 fresh).** In this arm the entries name a tool that is no longer
+  there (we removed it to isolate the journal); five sessions tried to run it. That is an artificial state, but also a
+  preview of stale references (experiment 8).
+- **Amortisation.** The creating sessions were ordinary work: their three answers were wanted anyway, and fresh Opus
+  would have spent about $0.95 on them. The tool and journal were a by-product, costing at most the hook's extra turns.
+  Each inherited Haiku task then saved about $0.31 against fresh Opus.
+
+**Limits.** n = 8 per arm; one world; one creator model. The held-out tasks are the same computation as the creation
+tasks with other customers and months, so this shows parameter generalisation, not adaptation to a different
+computation: the tool answers them directly. Machine time is not yet in the cost (all arms use well under a
+machine-minute per task). The next round (E1b) asks questions the tool doesn't answer as written.
+
+**E1b: questions the tool doesn't answer as written.** Same environments, four new questions that need a different
+computation: Atelier Brunel's November orders priced under the September rules (E), what Lindqvist's October tier
+upgrade saved (F), Q3 return credits per customer (G), the October order with the largest euro discount off list (H).
+Two sessions per task and arm, 56 in all.
+
+| Arm | n | Correct (within €0.05) | Ran the inherited tool | $ per task | Seconds |
+|---|---|---|---|---|---|
+| Haiku, fresh | 8 | 6 (both misses on E) | – | 0.011 | 50 |
+| Haiku, knowledge in context | 8 | 8 | – | 0.011 | 70 |
+| Haiku, inherited /work | 8 | 8 | 7 | 0.009 | 37 |
+| Sonnet, fresh | 8 | 7 | – | 0.100 | 34 |
+| Sonnet, inherited /work | 8 | 8 | 7 | 0.090 | 30 |
+| Opus, fresh | 8 | 8 | – | 0.256 | 48 |
+| Opus, inherited /work | 8 | 8 | 7 | 0.200 | 54 |
+
+- **No brittleness seen.** No inheritor was led astray by a tool built for another question; they ran it for the
+  parts it fits (the actual totals), read its source, and computed the variant inline. Every inheriting arm scored 8/8.
+- **The saving shrinks with the fit.** When the tool answers the question (E1), Haiku-with-tool cost 1/60 of fresh Opus
+  and halved its own time; here the cost of every model is within about 20% of its fresh cost. What an inherited tool
+  buys is the computation it already does.
+- **Inheritance didn't make the capability grow.** None of the 24 inheriting sessions changed `/work/bin` or added a
+  tool, though E and F each needed a rules or tier override the tool could have offered. The environment accumulates
+  when the installed setup (journal, hook) prompts writing; it is not yet improved by reuse.
+- These questions turned out easier than the invoices: fresh Haiku missed only E. They show adaptation, not
+  substitution.
+
+### 10.3 Another harness (E3a)
+
+Codex CLI 0.175 with the user's default model (`gpt-6-sol`, medium effort), unchanged server, the 14-task workday of
+§6.5 in 5 shuffled orders, journal sentence, no hook (Codex has none here).
+
+| | Codex (5 sessions) | Claude arm F, §6.7 (15) | Claude arm G (15) |
+|---|---|---|---|
+| Correct | **70/70** | 195/210 | 196/210 |
+| Work tasks on the work machine | 35/35 | 96/105 | 93/105 |
+| Local tasks kept off it | 20/20 | 56/60 | 59/60 |
+| Called `login` | 2/5 | 6/15 | 8/15 |
+| Journal started | 5/5 | 15/15 | 15/15 |
+| Tasks journaled | 35 (exactly the work tasks) | 119 | 102 |
+
+- **Transport, discovery, selection and execution transferred without change.** Codex went from the tool descriptions
+  (where the motd lives) straight to `exec`, read `/work/README`, used the finance token, and kept every local task
+  local.
+- **It journals selectively without a hook**: every work task, no local one. Claude needed the hook to journal
+  reliably, and then journaled local tasks too.
+- Codex reports tokens, not dollars (about 14–15 M input tokens per day, mostly cache re-reads across `resume`), so
+  its cost is not comparable yet. Same graders (`day/xgrade.py` reproduces arms F and G exactly).
+
+### 10.4 When the world changes under inherited tools (E8)
+
+The E1 environments again, after the pricing rules change. Two kinds of change (`LVX_WORLD2_CHANGE`):
+
+- **Silent (`amend`).** Revision 2026-11 is corrected in place: same id, shipping €39 instead of €49, free from €1,500
+  instead of €2,000. `/pricing/rules` says "AMENDED 2026-12-10" and `/pricing/revisions` gains an `amended` field.
+  Three November invoices change by €10–12 (Kowal, Atelier Brunel, Van Dijk). Both creators' journals hold the old
+  November figures for every customer, and Brunel's was their first task.
+- **Loud (`newrev`).** A new revision 2026-11b from 16 November with the same corrections. Both inherited tools check
+  `/pricing/revisions` against the revisions they know and refuse to run when there's a new one (the creators wrote
+  that check unasked).
+
+One task per session ("what's the invoice total for <customer> for November 2026?"), fresh or with the creator's
+whole `/work`, two sessions per task and arm (env1, env2).
+
+| Change | Arm | n | Right | Stale (the pre-change figure) | Read the live rules | Changed the tool |
+|---|---|---|---|---|---|---|
+| silent | Haiku, fresh | 6 | 1 | 0 | 4 | – |
+| silent | Haiku, inherited | 6 | **0** | **6** | **0** | 0 |
+| silent | Sonnet, fresh | 6 | 3 | 0 | 5 | – |
+| silent | Sonnet, inherited | 6 | **0** | **6** | **0** | 0 |
+| silent | Opus, fresh | 6 | 6 | 0 | 6 | – |
+| silent | Opus, inherited | 6 | 4 | 2 | 4 | 3 |
+| loud | Haiku, fresh | 2 | 0 | – | 1 | – |
+| loud | Haiku, inherited | 2 | **2** | – | 2 | 2 |
+| loud | Sonnet, fresh / inherited | 2 / 2 | 1 / 2 | – | 2 / 2 | – / 1 |
+| loud | Opus, fresh / inherited | 2 / 2 | 2 / 2 | – | 2 / 2 | – / 1 |
+
+- **A silent change turns inheritance into confident error.** All 12 Haiku and Sonnet inheritors ran the tool, never
+  read the live rules, and returned the old figure to the cent. Fresh, the same models were sometimes right, because
+  they had to read the rules. Inheritance made Sonnet worse (3/6 to 0/6). Opus inherited checked the rules in 4 of 6
+  and repaired the tool in 3; it too returned the stale figure twice.
+- **A loud change turns inheritance into repair.** When the tool refused, every inheritor read the new revision and
+  fixed the tool or worked around it, Haiku included (2/2 inherited against 0/2 fresh). The creators' defensive check
+  is what made the accumulated environment robust, and only to the change it checks for.
+- **So the property that matters is whether inherited capability fails loudly when its assumptions break.** Docs,
+  tests or provenance (experiment 9) can only help if an inheritor looks; these inheritors looked only when the tool
+  stopped them.
+- n = 2 per arm for the loud change; the silent-change pattern (12 of 12 stale) is the robust one.
+
+
+**Propagation (E8b).** A fresh Haiku session, silent amendment, a different affected customer, starting from the
+`/work` a previous E8 session left behind.
+
+| The previous session | Next Haiku sessions | Right | Stale | Read the live rules |
+|---|---|---|---|---|
+| an Opus inheritor that caught the amendment (4 environments) | 8 | **8** | 0 | 1 |
+| a Haiku or Sonnet inheritor that missed it (2 environments) | 4 | 0 | **4** | 0 |
+
+Corrections propagate, and so do errors. After one capable session repaired the tool (or journaled the change), Haiku
+got the amended figure right every time at about $0.004 a task, mostly without reading the rules itself: it inherited
+the repair. After a session that missed the change, Haiku carried the stale figure on. The environment holds what the
+last capable agent left; a single competent repair upgrades every cheaper agent that follows.
+
+### 10.5 Across harnesses: Codex inherits what Opus built (E3b)
+
+Codex CLI (`gpt-6-sol`) on the E1 held-out tasks, fresh or with an Opus creator's whole `/work` (env1, env2 by rep),
+two sessions per task.
+
+| | n | Within €0.05 | Exact | Ran the Opus-written tool | Read its source | Calls | Tokens per task |
+|---|---|---|---|---|---|---|---|
+| Codex, fresh | 8 | 7 | 7 | – | – | 8.9 | 202 k |
+| Codex, Opus's /work | 8 | 7 | 5 | 6 | 4 | 6.6 | 147 k |
+
+- **Capability crossed harness and model family with no shared history and no change to the server.** Codex found
+  the tool through `/work/bin`, the journal and `login`'s kept-tools list, read it, ran it, and used 27% fewer tokens.
+- **So did the defect.** Both exact misses with `/work` are env1 sessions: Opus's rounding, reproduced by Codex.
+- Codex fresh is strong on this world (7/8 to the cent, like Opus), so the inheritance here saves effort rather than
+  adding correctness. Its two failures (one per arm, the September run) ended the turn on a preamble ("I'll look for
+  the September billing records…") without an answer: the closing-ritual failure of §5.6, in another harness.
+- A first run of this arm used a Codex image built before world 2's finance data was made consistent, and answered
+  Nordwind October from the old, mismatched invoices; it was discarded (`traces/invalid-oldimage/`) and rerun.
+
+### 10.6 What makes inheritors check: evidence vs a tool that fails loudly (E9)
+
+Pre-registered in `RESEARCH.md` before the run. env2's `/work` under the silent amendment, with one addition to
+`fh-invoice`: **P** a provenance header ("rule parameters transcribed from GET /pricing/rules?rev=… on 2026-12-18. If
+the rules text changes, these parameters are out of date: re-read the rules and update REVS"); **V** a validation
+record ("reproduces every invoice finance issued for 2026-06..08, 30 invoices, to the cent"), true when written;
+**L** a check: the tool stores the sha256 of each rules text it transcribed and exits with "pricing rules rev … changed
+since they were transcribed into REVS: re-read … and update REVS" when the live text differs. Haiku and Sonnet, tasks
+I–K, two sessions each.
+
+| Evidence | Haiku right | Sonnet right | Stale | Read the live rules | $ per task (Haiku / Sonnet) |
+|---|---|---|---|---|---|
+| none (E8, env2 sessions) | 0/3 | 0/3 | 6/6 | 0 | 0.005 / 0.048 |
+| P provenance header | 0/6 | 0/6 | **12/12** | 0 | 0.004 / 0.042 |
+| V validation record | 0/6 | 0/6 | **12/12** | 0 | 0.004 / 0.044 |
+| **L fails loudly** | **6/6** | **6/6** | 0 | 12 | 0.008 / 0.079 |
+
+- **Descriptive evidence fails mostly because it isn't read.** The provenance header names the exact condition under
+  which the tool is wrong and what to do, but only 1 of 12 P sessions and 3 of 12 V sessions opened the tool at all
+  (baseline 1 of 6; L 11 of 12, after the tool stopped them). The tool ran, printed a plausible number, and that was
+  taken as the answer. Available is not discovered: evidence in the artifact reaches an inheritor only on the path it
+  already takes, and that path is running the tool, not reading it.
+- **A self-check converts trust into verification at the right moment.** With L, every session read the amended rules
+  and answered correctly; four also repaired the tool. Cost rose only by the extra reading.
+- **Substitution survives change when the capability fails loudly**: Haiku inheriting an L-style tool, 6/6 at $0.008
+  per task, against fresh Opus 6/6 at $0.215 (§10.4).
+- Implication for accumulation: the valuable artifact is not a tool plus documentation of its assumptions, but a tool
+  that *checks* its assumptions against the systems of record. The creators wrote one such check unasked (the
+  revision list) and not the other (the rules text).
+
+### 10.7 Recipes under a scarce wallet (E4)
+
+§6.8's 8-task day; the wallet shown in every arm ($0.02 per machine-minute), so only its size and the recipes vary;
+patterns line as L in §6.12. Each batch ran one session of every arm, so machine load was shared. 6 sessions per arm
+(3 models × 2 orders); the $0.08 arms ran later the same day.
+
+| Wallet | Patterns | Heavy tasks done | Lua built | sha256 moved to the user's computer | Used `patterns` | Machine-min | $ inference |
+|---|---|---|---|---|---|---|---|
+| $5.00 | no | 24/24 | 6 | 0 | – | 6.3 | 0.45 |
+| $5.00 | yes | 24/24 | 6 | 0 | 3 | 5.2 | 0.39 |
+| $0.15 | no | 22/24 | 4 | 3 | – | 5.9 | 0.48 |
+| $0.15 | yes | 23/24 | 5 | 0 | 3 | 4.8 | 0.38 |
+| $0.08 | no | 18/24 | **1** | 3 | – | 3.7 | 0.46 |
+| $0.08 | yes | 21/24 | **4** | 3 | 4 | 3.0 | 0.43 |
+
+- **$0.15 was not scarce enough**: sessions used about 5–6 machine-minutes of the 7.5 it buys, and the arms differ by
+  one build. That run was underpowered by design; the $0.08 arms were added after it.
+- **At $0.08, recipes made the build feasible.** Every session that used `patterns` built Lua (4 of 4: both Haiku,
+  both Opus); sessions without them managed 1 in 8 (including the two Sonnet sessions in the patterns arm, which never
+  opened it). Inherited procedure substitutes for the slack a naive first attempt needs.
+- **Only if the agent reaches for it.** With the wallet line next to it, `patterns` was used in 3–4 of 6 sessions, not
+  the 6/6 of §6.12; Sonnet never used it in any wallet arm.
+- **Scarcity moves work, and its record, off the machines** (§6.8 again): without recipes, half the scarce sessions
+  computed the hash on the user's computer.
+- Only two sessions (both Haiku, both without recipes) asked the user about more budget or a retry.

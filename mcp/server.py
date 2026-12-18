@@ -1122,7 +1122,8 @@ def machines_summary():
         line = wallet_line().rstrip()
         return "\n\nwork:\n" + _work_file("work/etc/motd").rstrip().replace(
             "Systems of record:", line + "\nSystems of record:", 1) + "\n\nscratch:\n" + \
-            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + "\n" + line
+            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + \
+            ("\n" + PATTERNS_MOTD.rstrip() if PATTERNS and not MOTD_VERBATIM else "") + "\n" + line
     if MOTD:
         return "\n\nwork:\n" + _work_file("work/etc/motd").rstrip() + "\n\nscratch:\n" + \
             open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + ("\n" + METER_MOTD.rstrip() if METER and not MOTD_VERBATIM else "") + \

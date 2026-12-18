@@ -87,6 +87,11 @@ INVOICES = [  # id, customer, issued, due, amount EUR, paid on (None = open)
 ]
 
 
+WORLD2 = os.environ.get("LVX_WORLD") == "2"  # experiments: the richer Fernhollow in world2.py
+if WORLD2:
+    import world2
+
+
 def _finance(p, q):
     def inv(r):
         return {"id": r[0], "customer": r[1], "issued": r[2], "due": r[3], "amount_eur": r[4],
@@ -127,7 +132,11 @@ def respond(path, authorization=None):
                 pass
         if authorization != "Bearer " + FINANCE_TOKEN and basic != FINANCE_TOKEN:
             return 401, "text/plain", "finance API: requires the finance token (Authorization: Bearer <token>, or as the password in Basic auth)\n"
-        return _finance(p, q)
+        return world2.finance(p, q) if WORLD2 else _finance(p, q)
+    if WORLD2:
+        r = world2.respond(p, q)
+        if r:
+            return r
     if p == "/customers":
         return 200, "application/json", json.dumps(CUSTOMERS, indent=1)
     if p.startswith("/customers/"):
