@@ -50,6 +50,7 @@ Environment:
                  (mcp/patterns/*.txt, ranked by their triggers line, served at http://metadata/latest/patterns?q=),
                  introduced in the motd (experiment)
   LVX_PATTERNS_TEXT  replaces the patterns motd line (experiments)
+  LVX_MOTD_DIR   a folder next to server.py with other work-seed and scratch motd files, used whole (experiments)
   LVX_PATTERNS_HINT  1: when a command fails and a recipe fits its command and error output well, the result carries
                  "hint": "patterns has a recipe that may help: <name> ...", once per recipe per session (experiment)
   LVX_METER_TOOL  1: also a `meter` MCP tool returning the same report (experiment)
@@ -912,7 +913,8 @@ Asked: check that the work machine reaches the intranet and finance.
 
 
 MOTD = os.environ.get("LVX_MOTD", "1") != "0"  # each machine's /etc/motd is shown in login's description
-MOTD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "motd")
+MOTD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.environ.get("LVX_MOTD_DIR") or "motd")
+MOTD_VERBATIM = bool(os.environ.get("LVX_MOTD_DIR"))  # experiment: the files are the whole motd, no lines added
 MOTD_README = "  /work/etc/motd   what this machine says about itself (/etc/motd, shown in the machine list)\n"
 SOR = os.environ.get("LVX_SOR") == "1"  # experiment: the README names the systems of record
 SOR_README = """
@@ -1123,8 +1125,8 @@ def machines_summary():
             open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + "\n" + line
     if MOTD:
         return "\n\nwork:\n" + _work_file("work/etc/motd").rstrip() + "\n\nscratch:\n" + \
-            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + ("\n" + METER_MOTD.rstrip() if METER else "") + \
-            ("\n" + PATTERNS_MOTD.rstrip() if PATTERNS else "")
+            open(os.path.join(MOTD_DIR, "scratch")).read().rstrip() + ("\n" + METER_MOTD.rstrip() if METER and not MOTD_VERBATIM else "") + \
+            ("\n" + PATTERNS_MOTD.rstrip() if PATTERNS and not MOTD_VERBATIM else "")
     return ""
 
 

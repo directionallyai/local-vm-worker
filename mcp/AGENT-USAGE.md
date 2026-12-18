@@ -709,6 +709,35 @@ session (`LVX_PATTERNS_HINT=1`).
 Same lesson as the journal and the wallet: a resource is used when its description says *when* it applies, or when it
 appears in the result the agent is already reading. A bare "this exists" line is not enough.
 
+### 6.12 Wording and layout of the patterns line (18 Dec 2026)
+
+§6.11's setup, four more arms of 6 sessions, each a different motd for `patterns` (no hint). G: "save your time, check
+for a matching pattern first". J: G plus "especially before installing or building anything". L: "`patterns <task>`
+tested commands for common jobs on these machines; save your time, check first, especially before installing or
+building" (it says what `patterns` returns). A: L's words, with the whole motd laid out like an AGENTS.md: markdown
+headings and a "Before you start a task" section at the top (`LVX_MOTD_DIR=motd-agents`, which swaps in whole motd
+files). Counted per task: did the agent's first command for it run `patterns`?
+
+| | P | Q | G | J | L | A |
+|---|---|---|---|---|---|---|
+| Sessions that used `patterns` | 2/6 | 6/6 | 4/6 | 3/6 | 6/6 | 6/6 |
+| Tasks that started with `patterns` | 3/37 | 10/38 | 8/38 | 10/39 | 13/38 | 14/38 |
+| The same, without the build | 2/31 | 5/32 | 6/32 | 7/33 | 7/32 | 8/32 |
+| Asked before the build | 1/6 | 6/6 | 2/6 | 3/6 | 6/6 | 6/6 |
+| Installed `build-base` anyway | 5/6 | 1/6 | 3/6 | 3/6 | 1/6 | 1/6 |
+
+- **Opus takes any encouragement as a habit; Haiku and Sonnet need to know what the command gives.** With G and J,
+  both Opus sessions checked before 3–5 of their 6 machine tasks; Haiku never ran `patterns` under J. Once the line
+  said what comes back ("tested commands for common jobs"), every session used it and every session asked before the
+  build, Haiku included.
+- **"Pattern" alone reads as a grep pattern or a design pattern**, and a long instruction in a column of nouns does
+  not read as a command; L puts the call in the left column, the way a usage line does.
+- **Layout changed how agents asked more than whether they asked.** A's numbers are within noise of L's, but its
+  queries were sentences ("benchmark intranet orders endpoint latency"); L's `<task>` drew one-word queries, and
+  "lua" matched nothing four times (once in A). Five of six A sessions built Lua in the recipe's two calls.
+- No agent in any arm checked before the sha256 task, though a recipe exists: agents ask where a task looks tricky on
+  unfamiliar machines (building, benchmarking), not where it looks trivial.
+
 ## 7. What we changed, and what each change taught us
 
 | Change | Effect | Lesson |
@@ -729,6 +758,7 @@ appears in the result the agent is already reading. A bare "this exists" line is
 | Each machine's `/etc/motd` in `login`'s description | 7/7 on every model; Haiku first in 6/7 | let the machine describe itself, with a convention models know |
 | Usage as a command, a tool, a result field, a `budget` argument, a wallet | lookups 0–3/6; the `exec` argument 6/6; only a short wallet changed the work | put cost in the call agents already make; scarcity, not information, changes behaviour |
 | A recipe search (`patterns`): plain line, "check before installing or building", a hint on failure | used 2/6, 6/6, 6/6; asked before the build 1/6, 6/6, 2/6 (+4 after the hint) | say when a resource applies, or surface it where the agent is already looking |
+| The `patterns` line: "save your time", saying what it returns, an AGENTS.md-style motd | used 4/6, 6/6, 6/6; tasks begun with it 8, 13, 14 of 38 | say what a command gives back, not only when to use it; Opus needs less |
 
 The consistent pattern: **describe what exists, accurately, where agents look; let the model decide.** Every
 behaviour we wanted came from the environment (visible tools, a familiar Linux, a README, a place to keep

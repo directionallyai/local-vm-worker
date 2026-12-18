@@ -1,0 +1,6 @@
+# Directionally · scratch machine
+
+Blank Linux with internet access. Fresh for every call; nothing is kept.
+
+## Before you start a task
+- Run `patterns <task>`: tested commands for common jobs on these machines. Save your time: check first, especially before installing or building anything.
