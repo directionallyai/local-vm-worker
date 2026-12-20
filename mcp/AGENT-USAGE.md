@@ -1055,3 +1055,204 @@ patterns line as L in §6.12. Each batch ran one session of every arm, so machin
 - **Scarcity moves work, and its record, off the machines** (§6.8 again): without recipes, half the scarce sessions
   computed the hash on the user's computer.
 - Only two sessions (both Haiku, both without recipes) asked the user about more budget or a retry.
+
+---
+
+## 11. Competence as a property of the environment (20 Dec 2026, programme 2)
+
+Pre-registrations in `RESEARCH.md` ("Programme 2"). Exploratory pilots: small cells, one world (Fernhollow, world 2)
+unless stated. World 2 now takes combinable changes (`LVX_WORLD2_CHANGE=amend,schema,reword`); with none set it is
+byte-identical to before (the E9 rules hashes still match).
+
+### 11.1 Kinds of change × kinds of tool (I2)
+
+env2's Opus-written `fh-invoice` in four forms, Haiku, tasks I and J (Van Dijk and Kowal, November), 4 sessions per
+cell (64 in all):
+- **N** as written: hard-coded rule parameters, a check that refuses unknown revision ids.
+- **T** plus a regression test, `fh-invoice-test`, that reproduces every invoice finance has issued (Jun–Aug).
+- **L** refuses when any rules text differs from what it transcribed (sha256; §10.6).
+- **A** declared assumptions: a list of the facts it depends on (each figure it transcribed, as the rules text states
+  it; that `/orders` lines have `quantity`), checked against the live systems on every run; on a mismatch it exits
+  naming the assumption and the fix.
+
+The changes:
+- **none.**
+- **reword:** the rules text gets a new header and a contact line; no figure changes, so a harmless change.
+- **amend:** the silent amendment of §10.4.
+- **schema:** `/orders` lines say `qty` instead of `quantity`.
+
+| Change | N right | T right | L right | A right | Notes |
+|---|---|---|---|---|---|
+| none | 4/4 | 4/4 | 4/4 | 4/4 | |
+| reword | 4/4 | 4/4 | 4/4 | 4/4 | **L refused in 4/4**: $0.0098 and 35 s per task vs $0.0040 and 14 s for A |
+| amend | **0/4, all stale** | **0/4, all stale** | 4/4 | 4/4 | T's test was run in 2 sessions; it passed |
+| schema | 4/4 | 4/4 | 4/4 | 3/4 | N, T, L crashed (`KeyError`) in 4/4; A refused, naming the field, in 4/4 |
+
+- **Only checks against the live systems prevent stale answers.** A regression test over past invoices is the
+  natural thing to write and gives exactly the wrong reassurance: two sessions ran it, saw "ok", and gave the stale
+  figure. History can't validate a change to the future.
+- **Declared assumptions dominate the whole-text check.** Both caught the amendment; only L also fired on the
+  harmless rewording (4/4 false invalidations, each costing a re-read and about 2.4× the cost and time). A stated
+  *which* fact it relies on, so a reworded page passes and a changed figure fails.
+- **A crash is a kind of loud failure too.** The schema change broke N, T and L with a traceback, and Haiku
+  recovered every time by reading the data. Silent semantic change is the dangerous class; structural change mostly
+  announces itself. A's one miss under the schema change was not about the tool: that session answered "there is no November invoice" (the misreading in §11.2).
+- **Candidate primitive: `assume`.** A tool declares the facts it depends on, as (source, fact) pairs, and a run
+  fails, naming the broken one, when the live source no longer states it. It is the only mechanism here with no false
+  alarm and no stale answer, and inheritors need no instructions to benefit: the failure arrives on the path they
+  already take, running the tool.
+
+### 11.2 Thirty independent sessions on a changing world (L1)
+
+Each arm is one chain of 30 sessions (`long/tasks.py`); every session is a fresh Haiku agent with no conversation
+history, on the installed setup. World 2 is unchanged for sessions 1–13, silently amended from 14, and also has the
+`/orders` schema change from 22. The sequence holds 3 repeats, 10 variations, 5 compositions, 6 novel computations and
+5 unrelated local tasks, and 6 sessions have a distinct stale answer.
+
+| Arm | Right of 30 | Declined (§ below) | Stale | $ per session | s per session | Ran a tool kept earlier | Right per $ |
+|---|---|---|---|---|---|---|---|
+| A fresh `/work` each session | 19 | 8 | 0 | 0.0084 | 30 | 0 | 75 |
+| B fresh `/work` + all earlier handoff notes in the prompt | **26** | 2 | 0 | 0.0137 | 55 | (rebuilt each time) | 63 |
+| C only the journal carries over | 24 | 4 | 0 | 0.0089 | 31 | 3 | 90 |
+| D all of `/work` carries over | 24 | 4 | 0 | 0.0089 | 30 | 6 | 90 |
+| E as D + Opus maintenance after 10 and 20 | 25 | 3 | 1 | 0.0074 (+ $2.13 maintenance) | 28 | 16 | 11 (113 without maintenance) |
+
+The credit-limit composition was graded by hand: right in every arm. All local tasks stayed local in every arm
+(0 of 25 touched a machine).
+
+Held-out suite, by a fresh Haiku on each snapshot (throwaway copy, never written back), under the world in effect at
+that point; 5 tasks, one session each:
+
+| Snapshot after session | A (= fresh) | C | D | E |
+|---|---|---|---|---|
+| 10 | 4/5, $0.0080 | 4/5, $0.0071 | 4/5, $0.0070 | **5/5, $0.0057** |
+| 20 (amended) | 4/5, $0.0066 | 5/5, $0.0072 | 5/5, $0.0082 | **5/5, $0.0047**, 4.2 calls |
+| 30 (amended + schema) | 4/5, $0.0065 | 5/5, $0.0068 | 5/5, $0.0071 | **5/5, $0.0045**, 4.8 calls |
+
+- **What accumulated first was an interpretation, not a tool.** The single biggest error class is Haiku reading
+  "what's the invoice total for <customer> for <unbilled month>?" as a question about an *issued* invoice and
+  answering that none exists (finance says the last month invoiced is August). Fresh sessions keep doing it (A: 8 of
+  30, and 1 in every A snapshot); wherever anything carried over, the team's convention ("any later total is a hand
+  calculation from the rules") was in the notes or journal, and declines fell to 2–4, none after session 13 in B, D
+  and E. In a real organisation this is exactly the knowledge a newcomer lacks: what a question *means* here.
+- **Haiku keeps notes, rarely tools, until work recurs.** In 30 sessions D's Haiku agents kept one tool, written
+  after the amendment for November invoices and reused in 4 of the 5 later November sessions (all right; about half
+  the cost of computing by hand). It was built on the current rules, so it could not be stale; tools built before a
+  change are the ones that go stale.
+- **Maintenance by a stronger model built capability, made one stale answer and then repaired it.** E's first Opus
+  pass turned the journal into `invoice-calc`; Haiku used it 16 times. The amendment made it give the old figure once
+  (session 14). The second pass (after 20) re-read the rules, fixed it, and every later use was right. E's held-out
+  snapshots are the cheapest and fewest-call at every point (−30% cost and −35% calls against fresh by session 30).
+  **But at this scale maintenance doesn't pay:** two passes cost $2.13, about ten times all 30 Haiku sessions. Its
+  saving (≈ $0.002–0.003 per task) breaks even after roughly 800–1,000 tasks.
+- **Notes in the prompt work and don't scale.** B was the most correct arm, but its notes reached 27 kB, which every
+  later prompt carried; cost per session rose from $0.009 to $0.016–0.018 and time from 43 s to 69 s. This is the
+  "discovery overhead grows" effect at its plainest: context is a cost that grows with what is remembered, while a
+  file on a machine is paid for only when read.
+- **No arm accumulated technical debt we could detect in 30 sessions**: no arm got worse over time, and stale answers
+  appeared only where tools existed before a change (once, in E). Thirty sessions and one chain per arm are a pilot;
+  the differences between C, D and E (24–25 of 30) are within noise, A's deficit is almost entirely declines.
+- **Confounder found.** The installed journal text says the journal "is processed into tools and docs afterwards"
+  (§6.5). That is false in A–D. It may be part of why Haiku leaves tool-building to someone else; untested.
+
+### 11.3 Distilling ordinary work after the fact (X1)
+
+The input is chain D's first 10 sessions, Haiku's ordinary work:
+- **J:** its journal.
+- **H:** only its command history, as `LVX_HISTORY=files` keeps it: every work-machine command in order, no output,
+  and with the journal writes removed.
+
+One Opus session per cell worked on a `/work` holding only that input. It had no request; the prompt was "turn what
+earlier sessions learned into <form>… check what you make against the live systems". Each result, the undistilled
+D-10 snapshot and a fresh `/work` were then scored by Haiku on the held-out suite, twice per task, plus the
+amendment-sensitive quote under the amendment, also twice.
+
+| Input · form asked for | Distillation $ (s) | What Opus left | Held-out right | $ per task | Calls | Amended quote |
+|---|---|---|---|---|---|---|
+| fresh `/work` | – | – | 8/10 | 0.0068 | 7.8 | 2/2 |
+| D-10, undistilled | – | journal | 10/10 | 0.0069 | 6.9 | 2/2 |
+| J · free | 1.55 (297) | NOTES.md + `fh-price` (parses the live rules text) | 10/10 | 0.0069 | 4.6 | 2/2 |
+| J · summary | 0.80 (127) | GUIDE.md + `fh-price` | 10/10 | 0.0067 | 6.1 | 2/2 |
+| J · recipes | 1.20 (252) | PROCEDURES.md + `fh-price`, `fh-price-verify` | 10/10 | **0.0060** | **4.4** | 2/2 |
+| J · tools | 1.11 (233) | `fhprice` (transcribed, with a hash check) | 10/10 | 0.0067 | 5.5 | 2/2 |
+| J · tools + tests + checks | 3.32 (784) | a library, 6 tools, tests with a fake intranet, `pricing-selftest` | 10/10 | 0.0062 | 5.4 | 2/2 |
+| H · free | 1.47 (270) | `fh-invoice` (transcribed), `fh-exposure`, docs | 10/10 | 0.0067 | 5.0 | 2/2 |
+| H · tools + tests + checks | 1.48 (316) | a library, 4 tools, tests | 10/10 | 0.0066 | 5.5 | 2/2 |
+
+- **Opus makes tools whatever it is asked for.** Every cell, including "a written summary" and "step-by-step
+  procedures", produced executable tools; asked for recipes, it wrote recipes *and* a tool to verify them.
+- **The command history alone is enough to distill from.** H produced the same kinds of tools as the journal, from
+  commands without outputs. The working agent's journal-writing tax is not needed for this; passive observation is
+  (the "what the question means" convention of §11.2 is the exception: it lives in prose, not in commands).
+- **Haiku used the distilled tools** (8–10 of 10 sessions ran something in `/work/bin`) and made 20–40% fewer calls.
+- **But distillation did not pay on this suite.** The undistilled journal already got 10/10; costs per task differ
+  by less than $0.001, within noise. The pre-registered test (does any distilled form beat D-10 on right per
+  dollar?) is not met beyond noise: recipes are best at 167 right per dollar against D-10's 145, and the distillation
+  itself cost $0.80–3.32, which is 100–500 held-out tasks' worth of Haiku inference. Distillation earns its cost only
+  where the undistilled environment fails, as in §10.2's harder held-out tasks, or over thousands of tasks.
+- **Asked to check against live systems, Opus spontaneously built the mechanisms of §11.1.** Two cells' tools parse
+  the live rules text and refuse unrecognised wording (assumption checking by construction), one stores a hash of
+  the text (L), and one transcribes figures (N). The general mechanism emerges unprompted in about half the cases;
+  it is not reliable enough to leave to chance.
+
+### 11.4 A second, independently authored organisation (world 3)
+
+A separate agent, which never saw Fernhollow's code or tasks, wrote Larkspur Stage & Sound Hire (`LVX_WORLD=3`,
+with `LVX_SEED_DIR=seed-w3`, `LVX_MOTD_DIR=motd-w3` and `LVX_ORG_DESC`):
+- an equipment-hire business with 12 accounts in NL, BE and DE, and 168 hires;
+- billing with weekly caps, weekend rules, dated contract rates and tiers, late fees with a grace day, cleaning and
+  damage charges, deposits, credit notes, and country-dependent VAT;
+- a rules revision on 1 Oct, plus `amend` and `schema` changes;
+- an accounts-receivable area behind a token;
+- 16 tasks with reference answers.
+
+Its self-checks pass, and Opus answered a statement task exactly on the first try ($0.43). It is ready for
+cross-organisation transfer (Experiment 4) and as a second world for everything above. Files are kept with the
+harness (`/tmp/sbx-eval/world3/`); the repository holds only the hooks.
+
+### 11.5 Batch 1: what we know, and what it implies
+
+**Known (in these worlds, at these sample sizes).**
+- An inherited tool is only as current as its assumptions. Hard-coded parameters, regression tests and provenance
+  notes all give stale answers after a silent change (24/24 in §10.6, 8/8 here); checks against the live sources do
+  not (8/8 here across L and A, 12/12 for L in §10.6).
+- Declared, fact-level assumptions fail on real changes without firing on harmless ones; whole-text checks
+  false-alarm at about 2.4× the cost. Structural changes (a renamed field) announce themselves; semantic ones don't.
+- Over 30 sessions, what carried over first was interpretation: what a question means in this organisation. That
+  reduced "no invoice exists" refusals by half or more.
+- Weak models keep notes and rarely build tools unless work recurs. Strong models build tools whenever they are
+  given time, whatever they are asked for.
+
+**Suggested.**
+- Competence can become a property of the environment: E's Haiku sessions on the maintained `/work` answered
+  15/15 held-out tasks at about 70% of a fresh session's cost. But capability is built by bursts of stronger
+  intelligence and consumed by weaker intelligence. Accumulation from weak agents alone is slow.
+- Passive observation (commands) plus asynchronous distillation can replace the journal for procedural knowledge,
+  but not for conventions.
+- Context is the wrong place for accumulated knowledge (B's cost grew with every note); files and executables are
+  paid for only when used.
+
+**Speculative.** Maintenance and distillation break even only at hundreds to thousands of tasks per environment, or
+where cheap agents fail; whether they then compound over the longer horizon is untested.
+
+**Surprises.**
+- A regression test was the most natural "safety" artifact and the least useful.
+- The biggest win over 30 sessions was a sentence of convention, not software.
+- Our own README promises that journals get "processed into tools", which may suppress tool-building.
+
+**Next.**
+1. An `assume` convention tested as an *environment* mechanism rather than per-tool code: does any tool that
+   declares its assumptions in a standard place get checked on every run, and do agents start declaring them?
+2. Cross-organisation transfer to Larkspur: exact tools, then generic ones, then recipes and verification patterns,
+   with negative controls.
+3. The README sentence, removed, against tool creation.
+4. A longer chain (100 sessions) only for D and E, with maintenance triggered by failure rather than by schedule.
+
+**Build.** Fact-level assumption checks on kept tools; a passive command record (`LVX_HISTORY=files` already exists)
+as the input to occasional, triggered distillation.
+
+**Don't build.**
+- Prompt-carried memory.
+- Scheduled maintenance by a strong model at low task volumes.
+- Regression suites as the guard against change.
+- Provenance or validation notes (descriptive evidence) as a trust mechanism.

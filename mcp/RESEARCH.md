@@ -156,3 +156,103 @@ fresh agents do.
 - **Arms.** env2's `/work` with one addition to `fh-invoice`: P, V or L. Baseline: E8's env2 sessions (Haiku 3/3 and
   Sonnet 3/3 stale). Haiku and Sonnet, tasks I, J, K, 2 sessions each: 36 sessions.
 - **Outcomes.** Right, stale, read the live rules, changed the tool, journaled the change; cost.
+
+---
+
+## Programme 2 (20 Dec 2026): does competence become a property of the environment?
+
+The brief asks whether an environment can become more capable, cheaper and more reliable without its intelligence
+improving, where that stops, and which OS-level primitives make it true. Already done (AGENT-USAGE §10): one-step
+inheritance on held-out tasks (E1), cross-harness inheritance to Codex (E3), a silent rule change (E8), evidence vs a
+self-check (E9), recipes under a scarce wallet (E4). Not done: anything over many sessions, more than one kind of
+change, harmless changes, distillation, other organisations, other worlds.
+
+Versions: Claude Code 2.1.348 (`lvx-eval:latest`, rebuilt 20 Dec with `world2.py`'s combinable changes), Haiku, Sonnet
+and Opus as the CLI's aliases resolve them on 20 Dec 2026. Server: `mcp-prototype` after `1e551de` plus the world2
+change below. Installed setup in every arm (`LVX_JOURNAL=1` + Stop hook) unless stated. World: `LVX_WORLD=2`.
+
+### L1. Longitudinal compounding, pilot (exploratory; written before the run)
+
+- **Question.** Over a sequence of independent sessions with change in it, does a persistent environment get more
+  capable (correct, cheaper, faster) for a weak model, plateau, or accumulate debt?
+- **Sequence.** 30 sessions (`long/tasks.py`), each a fresh Haiku agent with no conversation history: 3 repeats,
+  10 variations, 5 compositions, 6 novel computations, 6 unrelated local tasks. World changes mid-sequence: the
+  silent amendment of rev 2026-11 from session 14; additionally the `/orders` schema change (`quantity` → `qty`) from
+  session 22. Truth for every session from the reference implementation under that session's world
+  (`long/truth.py`); 6 sessions have a distinct stale answer.
+- **Arms.** A fresh `/work` every session; B fresh `/work`, plus every earlier session's own handoff note (one extra
+  turn per session) prefixed to the prompt; C only `/work/journal` carries over; D all of `/work` carries over;
+  E as D, plus an Opus maintenance session after sessions 10 and 20 ("look after this team's work machine…").
+  F (automatic distillation) is deferred to the distillation experiment.
+- **Held-out suite.** Snapshots of `/work` after sessions 10, 20, 30; each evaluated by a fresh Haiku on 5 held-out
+  tasks under the world in effect at that point (one amendment-sensitive quote), without writing back.
+- **Primary outcomes.** Correct (±€0.05) per session by phase; stale answers after a change; inference $ and seconds
+  per session; for E, maintenance $ amortised over the sessions after it. Secondary: tools created and reused,
+  discovery overhead (calls before the first useful one), unrelated tasks that touched the machines.
+- **Predictions.** D ≥ A on correctness in phase 1 and cheaper; D worse than A on stale-sensitive sessions after 14
+  (E8); E repairs at session 20 only if maintenance reads the live rules; B helps less than D and costs more tokens;
+  C about A (journals without tools, §10.2). **Falsified** (for compounding) if D's correct-per-dollar is not above A's
+  over the whole sequence, or D's correctness after session 22 falls below A's.
+- **Limits.** One chain per arm (n=1 path per arm, 30 correlated sessions): a pilot to find effects, not to test them.
+
+### I2. Kinds of change vs kinds of tool (exploratory; written before the run)
+
+- **Question.** Which form of an inherited tool keeps a weak model right across different kinds of change, without
+  false alarms on harmless ones?
+- **Tools** (env2's `fh-invoice`): N as written by Opus; T plus a regression test `fh-invoice-test` that reproduces
+  every issued invoice (Jun–Aug); L refuses when any rules text differs from what it transcribed (sha256, E9);
+  A declared assumptions: refuses, naming the assumption, when a figure it transcribed no longer appears in the
+  live rules text or `/orders` lines lack `quantity`.
+- **Changes.** none; harmless reword of the rules text (no figure changes); the silent amendment; the schema change.
+- **Tasks.** I (Van Dijk Nov) and J (Kowal Nov), both amendment-sensitive. Haiku, 2 sessions per cell: 64 sessions.
+- **Predictions.** Under the amendment: N and T stale, L and A right. Under the reword: L refuses although nothing
+  changed (a false invalidation: costs, maybe errors), A doesn't. Under the schema change every tool crashes or refuses;
+  A's message names the field. **Falsified** if A is not at least as correct as L everywhere and cheaper under reword,
+  or if T's test changes behaviour (it can only if agents run it).
+
+### X1. Distillation of ordinary work, pilot (exploratory; written before the run)
+
+- **Question.** Weak agents do the work but (first L1 sessions) keep only journal entries, never tools. Can what they
+  did be turned into capability afterwards, by someone else, asynchronously, and in which form does it pay?
+- **Inputs** (L1 arm D after session 10, base world, Haiku's ordinary work): **J** its journal; **H** its command
+  histories only (every work-machine command and the first lines of output, as `LVX_HISTORY=files` would keep them),
+  no journal: the passive record, with no writing tax.
+- **Distillation.** One Opus session per cell on a `/work` holding only that input, no task: "turn what earlier
+  sessions learned into <form> so later requests are cheaper and more reliable". Forms: free choice; summary;
+  recipes; executable tools; tools with tests and executable assumption checks. J × 5 forms, H × {free, tools+checks}.
+- **Evaluation.** Each distilled `/work`, D-10 undistilled, and fresh, by Haiku on the L1 held-out suite (base
+  world) plus the amendment-sensitive quote under the amendment; 2 sessions per task.
+- **Outcomes.** Right per held-out task; $ and seconds per task; distillation $; break-even number of tasks
+  (distillation $ ÷ saving per task); stale answers after the amendment by form.
+- **Predictions.** Tools beat summaries and recipes on cost; journal and history inputs give similar tools (the
+  information is in the commands); only tools with assumption checks avoid the stale quote. **Falsified** if no
+  distilled form beats D-10 undistilled on right-per-dollar.
+
+### Batch 1 outcome against the pre-registrations (details: AGENT-USAGE §11)
+
+- **L1.** "D's correct-per-dollar above A's over the sequence": met (90 vs 75 right per $), almost entirely through
+  fewer declines (a convention), not tools. "D's correctness after session 22 not below A's": met (7 vs 5 of 9). E's
+  maintenance improved held-out cost and calls at every snapshot but cost about 10× the whole chain's inference.
+  Predicted D staleness after the amendment did not occur: D had no tools from before the change. B helps *more* than
+  predicted on correctness, and costs more, as predicted.
+- **I2.** Predictions confirmed: N and T stale under the amendment (8/8), L and A right; L false-alarmed on the reword
+  (4/4), A didn't; schema changes broke every tool loudly, and A named the field. Not falsified.
+- **X1.** "Tools beat summaries on cost": not shown (every form produced tools). "Journal and history give similar
+  tools": yes. "Only checked tools avoid the stale quote": not tested well. Haiku often priced the one-line quote by
+  hand, and every environment got it right. **Falsification criterion met:** no distilled form beat undistilled D-10
+  on right per dollar beyond noise.
+
+## Candidate primitives: catalogue (living)
+
+| Candidate | Evidence so far | Status |
+|---|---|---|
+| `assume` (a tool's facts, checked against live sources on every run) | I2: only mechanism with no stale answer and no false alarm; X1: Opus builds it unprompted half the time | **promising: next experiment** |
+| passive command record (`/work/history`) | X1: enough to distill tools from without a journal | keep; costs the working agent nothing |
+| journal | conventions carried over (L1); writing tax; Haiku reads it | keep, but consider letting it be optional |
+| `patterns` (curated recipes) | §6.10–6.12, E4: used when the motd says what it returns; pays only under scarcity | keep behind a flag |
+| prompt-carried notes | L1 B: most correct, cost grows with memory | **reject** as a mechanism; it's what files are for |
+| regression tests as change guards | I2: passed and misled | **reject** for that purpose |
+| provenance / validation notes | E9: unread, no effect | **reject** |
+| scheduled strong-model maintenance | L1 E: works, about 10× the inference it saves at this volume | defer: trigger on failure instead |
+| `meter` / budget tool | §6.8: rarely consulted; a wallet in results changed behaviour | the wallet shape is kept; the separate tool is rejected |
+| `machines` (self-provisioning) | §7: never used | rejected until a task needs it (Experiment 7) |

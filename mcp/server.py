@@ -130,6 +130,9 @@ def pitch():
     return os.environ.get("LVX_PITCH") or "default"
 
 
+ORG_DESC = os.environ.get("LVX_ORG_DESC") or "Fernhollow Supply customers, orders, products, pricing rules"
+
+
 def facts_instructions():
     """Only facts about what exists and its properties, generated from state: no usage guidance, no examples."""
     name = os.environ.get("LVX_NAME", "Directionally")
@@ -138,7 +141,7 @@ def facts_instructions():
     hist = len(history_summary(max_sessions=10**6)) if os.environ.get("LVX_HISTORY") == "files" else 0
     return (f"{name} is your agent exoskeleton: Linux machines beyond this computer. "
             "work: persistent across sessions and agents (/work); on the user's work network, reaching "
-            "http://intranet/ (Fernhollow Supply customers, orders, products, pricing rules), which this computer "
+            "http://intranet/ (" + ORG_DESC + "), which this computer "
             "cannot reach" + (f"; tools in /work/bin: {inv}" if inv else "")
             + (f"; /work/history holds the commands of {hist} earlier session(s)" if hist else "") + ". "
             "scratch: a fresh machine for every call, off the network, holding nothing of the user's, discarded "
@@ -199,7 +202,7 @@ def instructions():
     identity = os.environ.get("LVX_IDENTITY") or "is a place where you can do things with more capability than on this computer."
     return (os.environ.get("LVX_NAME", "Directionally") + " " + identity + " "
             "Its work machine is on the user's work network, like a VPN: internal services (http://intranet/: "
-            "Fernhollow Supply customers, orders, products, pricing rules) that this computer cannot reach, and a "
+            + ORG_DESC + ") that this computer cannot reach, and a "
             + keep + have
             + (" Its scratch machines are throwaway and off the network, with nothing of the user's on them, and are "
                "destroyed after each call." if pitch() == "descriptive" else
@@ -641,7 +644,7 @@ class Machines:
 MACHINES_RT = Machines()
 
 STATE_DIR = os.environ.get("LVX_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".lvx", "work")
-SEED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed")
+SEED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.environ.get("LVX_SEED_DIR") or "seed")
 
 
 def _state_tar():

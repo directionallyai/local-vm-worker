@@ -90,6 +90,10 @@ INVOICES = [  # id, customer, issued, due, amount EUR, paid on (None = open)
 WORLD2 = os.environ.get("LVX_WORLD") == "2"  # experiments: the richer Fernhollow in world2.py
 if WORLD2:
     import world2
+WORLD3 = os.environ.get("LVX_WORLD") == "3"  # experiments: another organisation, world3.py next to this file (kept with
+if WORLD3:                                    # the evaluation harness); its token is WORLD3_TOKEN, under its TOKEN_PREFIX
+    import world3
+WORLD3_TOKEN = "w3-ar-51c0e9b7d24a6f83"
 
 
 def _finance(p, q):
@@ -118,6 +122,11 @@ def respond(path, authorization=None):
     url = urllib.parse.urlsplit(path)
     q = dict(urllib.parse.parse_qsl(url.query))
     p = url.path.rstrip("/") or "/"
+    if WORLD3:
+        if p == world3.TOKEN_PREFIX or p.startswith(world3.TOKEN_PREFIX + "/"):
+            if authorization != "Bearer " + WORLD3_TOKEN:
+                return 401, "text/plain", "requires a token (Authorization: Bearer <token>)\n"
+        return world3.respond(p, q) or (404, "text/plain", "not found\n")
     if p == "/":
         return 200, "text/plain", ("Fernhollow Supply intranet\n\n/customers  /customers/<id>  "
                                    "/orders?customer=<id>&month=YYYY-MM  /products  /pricing/rules\n"

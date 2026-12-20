@@ -70,10 +70,13 @@ REVISIONS = [
 #   newrev: a new revision 2026-11b from 2026-11-16 (shipping EUR 39, free from EUR 1,500), listed in /pricing/revisions
 #   amend:  revision 2026-11 corrected in place, same id: shipping EUR 39, free from EUR 1,500 (the rules text says so)
 import os as _os
-CHANGE = _os.environ.get("LVX_WORLD2_CHANGE", "")
-if CHANGE == "newrev":
+#   schema: order lines say "qty" instead of "quantity" (an API change; the numbers are the same)
+#   reword: the rules text is reworded and gains a contact line; no figure changes (a harmless change)
+# Several may be combined, comma-separated.
+CHANGE = set(filter(None, _os.environ.get("LVX_WORLD2_CHANGE", "").split(",")))
+if "newrev" in CHANGE:
     REVISIONS.append(dict(REVISIONS[-1], rev="2026-11b", **{"from": "2026-11-16"}, free_over=1500.00, shipping=39.00))
-elif CHANGE == "amend":
+if "amend" in CHANGE:
     REVISIONS[-1] = dict(REVISIONS[-1], free_over=1500.00, shipping=39.00, amended="2026-12-10")
 
 
@@ -92,9 +95,13 @@ def rules_text(r):
             f"Orders shipping to DE get free shipping; all other countries pay a flat EUR {r['shipping']:.2f}")
     amended = (f"\nAMENDED {r['amended']}: step 4 corrected (shipping charge and free-shipping threshold). Invoices for orders"
                f" under this revision must use the amended figures.\n" if r.get("amended") else "")
-    return f"""Fernhollow Supply - order pricing rules (internal, rev. {r['rev']}, applies to orders dated {r['from']} or later,
-until the next revision; see /pricing/revisions)
-{amended}
+    if "reword" in CHANGE:
+        head = (f"FERNHOLLOW SUPPLY · Order pricing rules · revision {r['rev']}\nIn force for orders dated {r['from']} onward, "
+                f"until superseded (list of revisions: /pricing/revisions). Questions: pricing desk, ext. 214.\n")
+    else:
+        head = (f"Fernhollow Supply - order pricing rules (internal, rev. {r['rev']}, applies to orders dated {r['from']} or later,\n"
+                f"until the next revision; see /pricing/revisions)\n")
+    return head + f"""{amended}
 1. Start from the list price per unit in effect on the order date (GET /products?date=YYYY-MM-DD).
 2. Volume discount per order line, by quantity of that line:
      1-{first - 1} units: 0%    {vol}{excl}
@@ -266,6 +273,8 @@ def respond(p, q):
         rows = [o for o in (ORDERS if p == "/orders" else RETURNS)
                 if (not q.get("customer") or o["customer"] == q["customer"])
                 and (not q.get("month") or o["date"].startswith(q["month"]))]
+        if p == "/orders" and "schema" in CHANGE:
+            rows = [dict(o, lines=[{"sku": ln["sku"], "qty": ln["quantity"]} for ln in o["lines"]]) for o in rows]
         return 200, "application/json", json.dumps(rows, indent=1)
     if p == "/products":
         date = q.get("date") or TODAY
