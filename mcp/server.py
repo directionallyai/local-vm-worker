@@ -80,11 +80,13 @@ earlier); the version is chosen per request.
 """
 import contextlib
 import http.server
+import io
 import json
 import os
 import re
 import socket
 import struct
+import tarfile
 import sys
 import threading
 import time
@@ -114,7 +116,9 @@ USERLAND = os.environ.get("LVX_USERLAND", "std")  # std: Alpine with python3, jq
 ROOTFS = os.environ.get("LVX_ROOTFS") or ("rootfs-std.erofs" if USERLAND == "std" else "rootfs.erofs")
 COMMON_STD = ("Both are riscv64 Alpine Linux: sh/bash, python3, jq, curl, git, sqlite3, coreutils; apk add installs "
               "more (it lasts until the machine stops; /work is what is kept). /work on the work machine is a git "
-              "repository, committed after every command.")
+              "repository, committed after every command."
+              + (" Named caches are shared by all your machines: cache <name> brings /cache/<name> to the machine you're "
+                 "on, and what is in it afterwards is kept; cache lists them." if os.environ.get("LVX_NAMED_CACHE") else ""))
 COMMON = ("Both are riscv64 Linux with a busybox userland (sh, wget, sed, awk, tar, ...; no package manager, Python "
           "or compiler).")
 
@@ -392,6 +396,10 @@ class GuestPolicy(netmux.EgressPolicy):
         question = netmux.parse_dns_question(packet)
         if question and question[2] in IMDS_NAMES:
             return netmux.dns_reply(packet, question, 0, [IMDS_IP] if question[3] == 1 else [])
+        if question and PKG_MIRROR and question[2] in MIRROR_NAMES:
+            return netmux.dns_reply(packet, question, 0, [MIRROR_IP] if question[3] == 1 else [])
+        if question and NAMED_CACHE and question[2] in CACHE_NAMES:
+            return netmux.dns_reply(packet, question, 0, [CACHE_IP] if question[3] == 1 else [])
         if question and question[2] in intranet.INTRANET_NAMES:
             if not self.intranet:
                 return netmux.dns_reply(packet, question, 3)
@@ -404,6 +412,18 @@ class GuestPolicy(netmux.EgressPolicy):
                 return None
             ours, theirs = socket.socketpair()
             threading.Thread(target=serve_intranet, args=(ours,), daemon=True).start()
+            return theirs
+        if PKG_MIRROR and ip == MIRROR_IP:
+            if port != 80:
+                return None
+            ours, theirs = socket.socketpair()
+            threading.Thread(target=serve_mirror, args=(ours,), daemon=True).start()
+            return theirs
+        if NAMED_CACHE and ip == CACHE_IP:
+            if port != 80:
+                return None
+            ours, theirs = socket.socketpair()
+            threading.Thread(target=serve_cache, args=(ours,), daemon=True).start()
             return theirs
         if ip == IMDS_IP:
             if port != IMDS_PORT:
@@ -483,6 +503,11 @@ class Guest:
             self.run(["sh", "-c", "mkdir -p /usr/share/patterns && tar -xf - -C /usr/share/patterns && "
                       "cat /usr/share/patterns/.patterns > /usr/local/bin/patterns && chmod 755 /usr/local/bin/patterns"],
                      _patterns_tar(), "/", 30)
+        if PKG_MIRROR and USERLAND == "std":
+            self.run(["sh", "-c", MIRROR_SETUP], b"", "/", 30)
+        if NAMED_CACHE and USERLAND == "std":
+            self.run(["sh", "-c", "cat > /usr/local/bin/cache && chmod 755 /usr/local/bin/cache && mkdir -p /cache"],
+                     CACHE_SCRIPT.encode(), "/", 30)
         log(f"{machine} guest {self.metadata.instance_id} up in {self.boot_seconds}s")
         trace("guest", {"event": "boot", "machine": machine, "instance_id": self.metadata.instance_id,
                         "boot_seconds": self.boot_seconds})
@@ -996,6 +1021,149 @@ def restore_work(guest):
     trace("guest", {"event": "restore", "bytes": len(data), "from": "state" if os.path.exists(path) else "seed"})
 
 
+NAMED_CACHE = os.environ.get("LVX_NAMED_CACHE")  # a host directory: caches the agent names, shared by all this user's machines
+CACHE_IP, CACHE_NAMES = "10.20.0.11", {"cache"}
+CACHE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,79}$")
+CACHE_SCRIPT = r"""#!/bin/sh
+# cache <name>: bring the named cache (shared by all your machines) to /cache/<name>; what is in it after this call is kept
+# cache: list the names there are, with size and when each was last written
+if [ $# -eq 0 ]; then curl -sf http://cache/ || echo "cache: the cache store can't be reached" >&2; exit 0; fi
+for n in "$@"; do
+  case "$n" in *[!A-Za-z0-9._+-]*|''|.*) echo "cache: '$n': use letters, digits and . _ + -" >&2; exit 2;; esac
+  if [ ! -d "/cache/$n" ]; then
+    mkdir -p "/cache/$n"; code=$(curl -s -o /tmp/.cache-$$.tar -w '%{http_code}' "http://cache/$n")
+    case $code in 200) tar -xf /tmp/.cache-$$.tar -C "/cache/$n";; 404) echo "cache: $n is new (empty)" >&2;;
+      *) echo "cache: the cache store answered $code" >&2;; esac; rm -f /tmp/.cache-$$.tar
+    find "/cache/$n" | wc -l > "/tmp/.cachecount-$n"; touch "/tmp/.cachestamp-$n"
+  fi
+  grep -qx "$n" /tmp/.cachenames 2>/dev/null || echo "$n" >> /tmp/.cachenames
+  echo "/cache/$n"
+done
+"""
+
+
+PKG_MIRROR = os.environ.get("LVX_PKG_MIRROR")  # a host directory: a pull-through mirror for apk and PyPI, outside the guests
+MIRROR_IP, MIRROR_NAMES = "10.20.0.12", {"pkgmirror"}
+MIRROR_UPSTREAM = {"alpine/": "https://dl-cdn.alpinelinux.org/alpine/", "pypi/": "https://pypi.org/", "files/": "https://files.pythonhosted.org/"}
+MIRROR_SETUP = ("sed -i 's#https://dl-cdn.alpinelinux.org/alpine/#http://pkgmirror/alpine/#' /etc/apk/repositories && "
+                "printf '[global]\\nindex-url = http://pkgmirror/pypi/simple\\ntrusted-host = pkgmirror\\n' > /etc/pip.conf")
+MIRROR_INDEX_TTL = 3600  # seconds an index (APKINDEX, a PyPI simple page) is served before it is fetched again
+
+
+def _mirror_get(path):
+    """(status, body): from the store when fresh, else from upstream (stored if it is a package file or an index)."""
+    import urllib.request
+    prefix = next((k for k in MIRROR_UPSTREAM if path.startswith(k)), None)
+    if prefix is None or ".." in path.split("/"):
+        return 404, b"not mirrored\n", "miss"
+    is_index = path.endswith("APKINDEX.tar.gz") or path.startswith("pypi/simple")
+    store = os.path.join(PKG_MIRROR, "store", path.rstrip("/") + ("/index.html" if path.endswith("/") else ""))
+    if os.path.exists(store) and (not is_index or time.time() - os.path.getmtime(store) < MIRROR_INDEX_TTL):
+        return 200, open(store, "rb").read(), "hit"
+    try:
+        with urllib.request.urlopen(MIRROR_UPSTREAM[prefix] + path[len(prefix):], timeout=120) as r:
+            body = r.read()
+    except Exception as exc:  # noqa: BLE001 - upstream down: serve a stale index rather than nothing, say so in the trace
+        if os.path.exists(store):
+            return 200, open(store, "rb").read(), "stale"
+        return 502, f"upstream: {exc}\n".encode(), "error"
+    if path.startswith("pypi/simple"):
+        body = body.replace(b"https://files.pythonhosted.org/", b"http://pkgmirror/files/")
+    os.makedirs(os.path.dirname(store), exist_ok=True)
+    tmp = f"{store}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "wb") as handle:
+        handle.write(body)
+    os.replace(tmp, store)
+    return 200, body, "fetched"
+
+
+def serve_mirror(sock):
+    try:
+        sock.settimeout(120); data = b""
+        while b"\r\n\r\n" not in data and len(data) < 65536:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        line = data.split(b"\r\n", 1)[0].decode(errors="replace").split()
+        path = line[1].lstrip("/").split("?")[0] if len(line) > 1 else ""
+        started = time.monotonic(); status, body, how = _mirror_get(path)
+        ctype = "text/html" if path.startswith("pypi/simple") else "application/octet-stream"
+        sock.sendall(f"HTTP/1.0 {status} {'OK' if status == 200 else 'Error'}\r\nContent-Type: {ctype}\r\n"
+                     f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+        trace("mirror", {"path": path, "status": status, "how": how, "bytes": len(body), "seconds": round(time.monotonic() - started, 2)})
+    except OSError:
+        pass
+    finally:
+        sock.close()
+
+
+def _cache_path(name):
+    return os.path.join(NAMED_CACHE, "named", name + ".tar")
+
+
+def serve_cache(sock):
+    """GET / lists the names; GET /<name> returns its tar, 404 if there is none."""
+    try:
+        sock.settimeout(30); data = b""
+        while b"\r\n\r\n" not in data and len(data) < 65536:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        line = data.split(b"\r\n", 1)[0].decode(errors="replace").split()
+        path = line[1].lstrip("/") if len(line) > 1 else ""
+        status, body, ctype = 200, b"", "text/plain"
+        if path == "":
+            rows = []
+            d = os.path.join(NAMED_CACHE, "named")
+            for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+                if f.endswith(".tar"):
+                    st = os.stat(os.path.join(d, f))
+                    rows.append(f"{f[:-4]:40s} {st.st_size / 1e6:8.1f} MB  written {time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))}")
+            body = ("\n".join(rows) + "\n" if rows else "(no named caches yet)\n").encode()
+        elif CACHE_NAME_RE.match(path) and os.path.exists(_cache_path(path)):
+            body, ctype = open(_cache_path(path), "rb").read(), "application/x-tar"
+        else:
+            status, body = 404, b"no such cache\n"
+        sock.sendall(f"HTTP/1.0 {status} {'OK' if status == 200 else 'Not Found'}\r\nContent-Type: {ctype}\r\n"
+                     f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+        trace("cache", {"event": "get", "name": path or "(list)", "status": status, "bytes": len(body)})
+    except OSError:
+        pass
+    finally:
+        sock.close()
+
+
+def cache_harvest(guest):
+    """Keep every named cache the call used: /cache/<name> as it is now, written atomically."""
+    if not (NAMED_CACHE and USERLAND == "std" and guest.alive):
+        return
+    result, out, _ = guest.run(["sh", "-c", "cat /tmp/.cachenames 2>/dev/null; true"], b"", "/", 30)
+    for name in out.decode(errors="replace").split():
+        if not CACHE_NAME_RE.match(name):
+            continue
+        started = time.monotonic()
+        check = (f'n=/cache/{name}; [ -z "$(find $n -newer /tmp/.cachestamp-{name} | head -1)" ] && '
+                 f'[ "$(find $n | wc -l)" = "$(cat /tmp/.cachecount-{name})" ] && exit 0; '
+                 f'find $n | wc -l > /tmp/.cachecount-{name}; touch /tmp/.cachestamp-{name}; exit 1')
+        unchanged, _, _ = guest.run(["sh", "-c", check], b"", "/", 60)
+        if unchanged.get("exit_code") == 0:
+            continue
+        result, data, _ = guest.run(["tar", "-cf", "-", "-C", f"/cache/{name}", "."], b"", "/", 300, cap=1 << 30)
+        if result.get("exit_code") != 0 or result.get("truncated"):
+            continue
+        dest = _cache_path(name); os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if os.path.exists(dest) and open(dest, "rb").read() == data:
+            continue
+        tmp = f"{dest}.{os.getpid()}.tmp"
+        with open(tmp, "wb") as handle:
+            handle.write(data)
+        os.replace(tmp, dest)
+        trace("cache", {"event": "keep", "name": name, "machine": guest.machine, "bytes": len(data),
+                        "seconds": round(time.monotonic() - started, 2)})
+
+
 def save_work(guest):
     result, out, err = guest.run(["tar", "-cf", "-", "-C", "/", "work"], b"", "/", 120, cap=256 << 20)
     if result.get("exit_code") != 0 or result.get("truncated"):
@@ -1134,6 +1302,24 @@ def machines_summary():
     return ""
 
 
+CACHE_PLACE = os.environ.get("LVX_CACHE_PLACE", "")  # where agents learn about named caches: tool | hint (default: machine list only)
+CACHE_TOOL_NOTE = (" Named caches are shared by all your machines: cache <name> brings /cache/<name> to the machine, and "
+                   "what is in it afterwards is kept (a venv, a build, downloads)." if os.environ.get("LVX_NAMED_CACHE") and
+                   CACHE_PLACE == "tool" else "")
+SLOW_INSTALL = re.compile(r"apk add|pip3? install|-m pip|-m venv|\bmake\b|cargo build|npm (ci|install)|curl\b.*-o|wget\b")
+
+
+def cache_hint(argv, result):
+    """A slow install or download, on a machine with named caches: say once, in the result, that it can be kept."""
+    if not (NAMED_CACHE and CACHE_PLACE == "hint") or (result.get("seconds") or 0) < 15:
+        return None
+    text = " ".join(argv) if isinstance(argv, list) else str(argv)
+    if not SLOW_INSTALL.search(text) or "/cache/" in text:
+        return None
+    return (f"This took {result['seconds']:.0f} s. cache <name> keeps a directory (a venv, a build, downloads) for all "
+            "your machines, so next time it is there in seconds.")
+
+
 TOOLS = [
     {
         "name": "login",
@@ -1144,7 +1330,7 @@ TOOLS = [
         "name": "exec",
         "description": "Run a command in a machine. argv is executed directly (argv[0] looked up in PATH), "
                        "with no shell: use [\"sh\", \"-c\", \"...\"] for pipes, redirects or several steps. "
-                       "Returns exit_code, stdout, stderr.",
+                       "Returns exit_code, stdout, stderr." + CACHE_TOOL_NOTE,
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1284,6 +1470,7 @@ def tool_exec(args):
                 if listing:
                     result["attachments"] = listing
         finally:
+            cache_harvest(guest)
             phase("saving /work")
             with _work_save_lock:
                 if USERLAND == "std":
@@ -1296,6 +1483,8 @@ def tool_exec(args):
         if EXEC_BUDGET:
             result.update(_budget_fields(result, budget, capped))
         if PATTERNS_HINT and (h := pattern_hint(argv, result)):
+            result["hint"] = h
+        if (h := cache_hint(argv, result)):
             result["hint"] = h
         announce_motd_change()
         if os.environ.get("LVX_FOOTER"):
@@ -1317,8 +1506,11 @@ def tool_exec(args):
             result.update(_budget_fields(result, budget, capped))
         if PATTERNS_HINT and (h := pattern_hint(argv, result)):
             result["hint"] = h
+        if (h := cache_hint(argv, result)):
+            result["hint"] = h
         return result
     finally:
+        cache_harvest(guest)
         guest.close()
 
 
@@ -1345,7 +1537,7 @@ if EXEC_STYLE == "union":
         **t,
         "description": "Run a command on a machine. command is either a shell string (runs through sh -c, like "
                        "Bash: pipes, &&, redirects, heredocs and $(...) work) or an argv array (run directly, no "
-                       "shell). Returns exit_code, stdout, stderr.",
+                       "shell). Returns exit_code, stdout, stderr." + CACHE_TOOL_NOTE,
         "inputSchema": {
             "type": "object",
             "properties": {

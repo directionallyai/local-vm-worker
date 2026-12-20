@@ -1256,3 +1256,394 @@ as the input to occasional, triggered distillation.
 - Scheduled maintenance by a strong model at low task volumes.
 - Regression suites as the guard against change.
 - Provenance or validation notes (descriptive evidence) as a trust mechanism.
+
+---
+
+## 12. Forms of competence, and when not to learn (20 Dec 2026, programme 2 batch 2)
+
+Pre-registrations: `RESEARCH.md` "Programme 2, batch 2". Haiku throughout unless stated.
+
+### 12.1 Interpretation: how small can the intervention be? (B)
+
+The commonest error over 30 sessions (§11.2) was reading "invoice total for <customer>, <unbilled month>" as "has an
+invoice been issued?". Here, fresh Haiku sessions on seven kinds of `/work`; three ambiguous questions on unseen
+customer-months, and two where the convention must *not* apply. Three sessions per task.
+
+| Arm | Ambiguous: right | declined | wrong (arithmetic) | Must not apply: right | $ per task |
+|---|---|---|---|---|---|
+| F fresh | 1/9 | 8 | 0 | 6/6 | 0.0065 |
+| S one README sentence | 8/9 | 0 | 1 | 6/6 | 0.0086 |
+| K a 5-line `/work/CONVENTIONS`, listed in the README | 8/9 | 0 | 1 | 6/6 | 0.0092 |
+| J chain D's whole journal (26 entries) | 8/9 | 1 | 0 | 6/6 | 0.0074 |
+| T chain E's maintained `/work` (tools + journal) | 9/9 | 0 | 0 | 6/6 | 0.0097 |
+| O fresh, the ambiguity removed from the prompt (oracle) | 8/9 | 0 | 1 | 6/6 | 0.0095 |
+| U fresh sessions after one plain correction ("I meant what it will come to… that's what I always mean") | 7/9 | 2 | 0 | 3/3 | 0.0079 |
+
+- **One sentence equals the oracle.** The smallest intervention removed every decline and matched the unambiguous
+  prompt. Nothing larger (a conventions file, a whole journal, tools) did better; the remaining misses everywhere are
+  arithmetic slips of €0.50–€55.
+- **No over-application.** Every arm answered the "has it been invoiced?" and "what did we actually invoice, and is it
+  paid?" questions correctly (39/39). A convention stated as what people *mean* didn't leak into questions about
+  records.
+- **A user's ordinary correction became an environmental property, through the journal, in 2 of 3 seeds.** The
+  correcting session wrote it down ("Follow-up: user meant 'what it will come to'…") in seeds 2 and 3, and every later
+  session there answered right. In seed 1 the journal entry recorded the task but not the correction, and two of three
+  later sessions declined again. Nothing asked anyone to remember; whether it sticks depends on whether the agent
+  thinks the correction is worth writing down.
+- **The same misreading appears in an independently written organisation** (§12.3): interpretation is a general
+  form of competence, not a Fernhollow artefact.
+- **Crystallisation.** For this kind of knowledge the right form is a sentence, not software: it is the cheapest, it
+  is read on the path agents already take (the README), and it doesn't over-apply.
+
+### 12.2 A general `assume` (E1, E2)
+
+`/work/bin/assume <url> <text>...` is 26 lines of POSIX sh, using curl and the machine's `.netrc`. Exit 0 means it
+holds; 1 means it no longer holds, and it says which; 2 means it can't tell (unreachable, refused, revoked). It was made
+discoverable by one README sentence and the motd's tool list.
+
+**Do creators declare assumptions voluntarily?** All 3 Opus creators (E1's creation tasks, $1.0–1.2 each) called
+`assume` in the tool they kept, from Python, before computing. Their declarations covered the rules text closely:
+volume bands, tier rates (one omitted silver), the shipping charge and threshold, the oil exclusion, VAT and rounding.
+None declared the data's shape (`quantity`); one declared the page *header* ("rev. 2026-03").
+
+**Inheritors under change** (Haiku, tasks I and J, one session per creator × change):
+
+| Change | Right | "no longer holds" | "can't tell" | Crashed | $ per task | s per task |
+|---|---|---|---|---|---|---|
+| none | 6/6 | 0 | 0 | 0 | 0.0060 | 21 |
+| harmless reword | 6/6 | **2 (false alarms)** | 0 | 0 | 0.0060 | 24 |
+| silent amendment | 6/6 | 6 | 0 | 0 | 0.0087 | 85 |
+| `/orders` schema change | 6/6 | 0 | 0 | 6 | 0.0086 | 36 |
+| rules page down (503) | 5/6 + 1 honest "couldn't verify" | 0 | 6 | 0 | 0.0077 | 128 |
+
+- **Voluntary use is not the bottleneck.** Given a command that does one thing and a sentence that says what it's
+  for, a strong creator uses it unasked, in every case.
+- **Silent semantic change is caught every time** (6/6 fired, 6/6 right, no stale answers), at about 1.5× cost while
+  the agent re-derives the changed figures.
+- **False alarms come from what is declared, not from the mechanism.** Both reword alarms came from the one creator
+  that declared the page header; the other two declared only substance and never misfired. Declaration quality is the
+  thing to improve (a guideline: declare the facts the tool computes with, never formatting).
+- **Undeclared structure fails anyway, loudly.** Nobody declared the field name; the schema change crashed every
+  tool and Haiku recovered every time. Declaring data shape is unnecessary where a crash is the failure mode.
+- **"Can't tell" is handled honestly.** With the rules page down, every session saw "can't tell". Five gave the
+  computed figure, saying it couldn't be re-verified ("provisional"), and one declined to give a figure. None
+  presented an unverified number as certain. Time rose to about 2 minutes (retries).
+- **Verification cost.** One HTTP fetch per declared source per run: about a second. The cost appears only when an
+  assumption fails, as the agent's re-derivation.
+- **Not a guarantee.** `assume` checks that a page still says what the tool relies on; it cannot check that the tool
+  computes correctly from it (E1's rounding defect, §10.2, would pass every declaration).
+
+### 12.3 Larkspur calibration (F0)
+
+| Larkspur, fresh | Right | Billing tasks right | $ per task |
+|---|---|---|---|
+| Haiku, 2 sessions per task | 20/28 | 10/16 | 0.012 |
+| Opus, 1 session per task | 13/14 | 7/8 | 0.32 |
+
+There is headroom between the models. Five of Haiku's 8 misses were "there is no November statement" declines (the
+README says the last run covered September): the interpretation problem of §12.1, in an organisation written
+independently. The rest are rule misses; both Kulturverein sessions gave the same wrong figure, a systematic error.
+
+---
+
+## 13. Selective observation, proposals and episodic checkpoints (20 Dec 2026)
+
+Pre-registrations: `RESEARCH.md` "Q" and "Programme 3".
+- **Design.** Haiku, one chain per arm per world: Fernhollow 20 sessions (amendment from 14), Larkspur 16 (amendment
+  from 9).
+- **The correction.** Session 1 in each world ends with an ordinary user correction ("I meant what it will come to…
+  that's what I always mean by that").
+- **The README promise.** The journal arm's "processed into tools and docs" promise is removed.
+- **Episodes.** `/work/episodes` is filled by the infrastructure after each session; nothing is injected into
+  context.
+
+### 13.1 Results
+
+Corrected the same day: the first version of this table counted observation and proposal *writes* from a pattern
+that also matched `2>/dev/null; ls /work/observations`. Counts below are from the files and capture records.
+
+| Arm | What persists | Right (36) | Declined | $ per session | Writes (sessions) | Reads/searches (sessions) |
+|---|---|---|---|---|---|---|
+| A | command history | 23 | 12 | 0.0086 | – | history 17 |
+| **B** | **journal (Stop hook)** | **29** | **5** | 0.0100 | journal entries 30 | (entries read at start) |
+| C | history + observations | 26 | 9 | 0.0089 | observations **0** | observations dir listed 30 |
+| D | history + hidden `propose` | 23 | 9 | 0.0078 | proposals **0** | – |
+| E | history + observations + hidden `propose` | 23 | 9 | 0.0075 | observations 0, proposals 0 | observations dir listed 25 |
+| F | E with `/work/proposals` visible | 24 | 9 | 0.0088 | observations 0, proposals 0 | proposals dir listed 25 |
+| G | all episodes + `recall` | 26 | 8 | 0.0081 | – | `recall` 10 |
+| R | checkpoints only, `remember` in README | 21 | 11 | 0.0079 | **remember 0** | `recall` 3 (nothing to find) |
+| K | checkpoints; Stop hook asks "anything worth remembering?" | 23 | 9 | 0.0089 | remember **25 of 36** | `recall` 10 |
+| L | K + linked `propose` in the hook question | 20 | 13 | 0.0098 | remember 27, proposals 3 | `recall` 4 |
+
+No arm gave a stale answer after either amendment. No arm kept a tool, so everything was recomputed live. One chain
+per cell: differences of 3 in 36 are within noise. The journal's lead (29 vs 20–26, and 5 declines vs 8–13) is the
+one result that is clear.
+
+### 13.2 What this shows
+
+- **The journal is still best, and the pre-registered hypotheses are falsified as run.**
+  - Neither selective observations nor checkpoints beat it on correctness.
+  - On correction survival (declines on later ambiguous tasks) none came close.
+  - Cost: K equals the journal (0.0089 vs 0.0100, within noise). C and E were 10–25% cheaper, but only because
+    nothing was written: they are history arms with an empty directory.
+- **Unprompted, Haiku writes nothing.**
+  - `remember` alone (R): 0 of 36 sessions.
+  - Hidden `propose` (D, E): 0.
+  - Observations, unprompted: **0 of 108** sessions across C, E and F. Every session listed the empty directory;
+    none wrote to it. C's 26 right is therefore history plus a README paragraph, not observations.
+  - Asked at the moment of stopping (K, L), it remembers in 70% of sessions. Too much, not too little: it is
+    journaling under another name. The annotations grew into paragraphs ("Non-obvious: statements bill hires…").
+- **Preserving evidence is not the bottleneck; retrieval is.**
+  - The correction was preserved in K's episode in both worlds. Later sessions still declined, 9 times in all.
+  - `recall` was used in 10 of 36 sessions, almost always with a customer name ("recall Rheinklang"). That is a
+    search for prior work on the same entity, not for what the question means. Nobody searched for "invoice total"
+    or "means".
+  - The journal works because sessions read the recent entries at the start, unasked, as an orientation. A searchable
+    store is only consulted when the agent already suspects it holds something.
+- **Remembering at the wrong moment preserves the wrong reading.** Fernhollow K's session 1 remembered at the end of
+  its *first* answer: "No Oct 2026 invoice exists". The user's correction came after. Sessions 2, 12 and 17
+  then declined on their own, without calling `recall`, and each remembered its decline. The store faithfully
+  accumulated the misreading: by session 17 it held four "no invoice exists" moments. The user's correction was there
+  only as raw text inside session 1's episode (that session's second annotation, "Correction: …", was about pricing
+  revisions, not about what the user meant).
+- **Where episodes did earn their keep: history vs the present.**
+  - Fernhollow K session 15 recalled an earlier total for the same customer and found it wrong (a shipping charge).
+  - Larkspur K session 12 recalled an earlier figure and marked it superseded by the 2 December amendment.
+
+  The agents treated recalled episodes as evidence to re-check against the systems of record, not as answers. No
+  arm gave a stale answer.
+- **Haiku's proposals, when asked (L, 3): one good, one muddled, one the misreading itself.**
+  - "`intranet rules` always returns the latest revision; let it take a revision or date." Genuine.
+  - "The `intranet` wrapper ignores the customer id for `customers C103`." Partly right, mixed with a misreading of
+    the rules endpoint.
+  - "The finance invoices feed returns nothing for Sep–Nov." This is the decline turned into a complaint about the
+    environment.
+
+  A related genuine bug (`intranet orders <month>` silently returns [], because it takes a customer) was found by a
+  K session, as a remembered moment, not as a proposal.
+- **Visible proposals (F):** none was written in 36 sessions, so anchoring couldn't be tested.
+
+### 13.3 Known / suggested / next
+
+- **Known.**
+  - Optional write mechanisms go unused by Haiku and Sonnet unless asked at the end of the task: observations,
+    proposals and `remember` were each written 0 times unprompted.
+  - Asked, Haiku over-records.
+  - Searchable episodes are consulted by entity, not by concept.
+  - A journal's habit of being read at session start is what carries interpretation.
+- **Suggested.**
+  - What matters is the *read* path, more than the write format. A one-line index that every session sees (the motd
+    listing the last N annotations, as the journal's file names do) might make checkpoints work as well as the
+    journal at lower writing cost.
+  - Interpretation is better carried as a sentence (§12.1) than as an episode.
+- **Don't build:** an unprompted `remember` or `propose` for small models; transparent full-trace retention as a
+  substitute for a journal.
+- **Next.**
+  - K with the motd listing recent annotations (the read path).
+  - A `remember` asked only after a user correction or a failure (the economic triggers of §D), not after every task.
+
+---
+
+## 14. Attention, observers, caches and borrowed intelligence (20 Dec 2026, programme 3 batch 2)
+
+Pre-registrations: `RESEARCH.md` "Programme 3, batch 2" and "Programme 4". One chain or run per cell unless stated,
+so small differences are noise. The journal is the baseline throughout.
+
+### 14.1 Presentation, not storage (A)
+
+Same stores as §13; the "+" arms add the store's 5 latest items to the motd (one line each, with a reference).
+
+| Arm | Store | At session start | Right (36) | Misreading came back | $ per session |
+|---|---|---|---|---|---|
+| B | journal | file names, when listed | 29 | 5 | 0.0100 |
+| **B+** | journal | **5 latest entries in the motd** | **35** | **1** | 0.0135 |
+| K | checkpoints (hook) | nothing | 23 | 9 | 0.0089 |
+| **M** | checkpoints (hook) | **5 latest annotations in the motd** | **29** | **5** | 0.0127 |
+
+- **Identical stores, different outcomes; only presentation changed.** The motd list took checkpoints from 23 to 29
+  and the journal from 29 to 35. With the list, M sessions searched the episodes in 21 of 36 sessions (K: 10); one
+  answered by citing "the notes from earlier sessions say … has to be worked out from orders".
+- **Presenting costs about 35% more per session,** because sessions then read what the list points to. That is the
+  price of using memory, not of storing it.
+- **C+ (observations listed) was dropped before it ran:** no observation was ever written (§13, corrected).
+- **Ordering** (relevance, unresolved items, conventions first) is not yet tested; recency alone was enough here.
+
+### 14.2 Model dependence of voluntary contribution (F)
+
+`remember` described in the README only (R), asked about at the end of each task (K), or asked about with proposals
+too (L). Fernhollow, 20 sessions per chain.
+
+| Model | R: remembered unprompted | R: `recall` sessions | R: right / misreading came back | K: right / came back | L: proposals (when asked) |
+|---|---|---|---|---|---|
+| Haiku | 0 | 0 | 12 / 7 | 12 / 6 | 3: 1 good, 1 muddled, 1 the misreading |
+| Sonnet | 0 | 3 | 9 / 7 | 13 / 6 | 1, accurate |
+| Opus | **4, selective** | **16** | **19 / 0** | 20 / 0 | 3, all accurate |
+
+- **Voluntary contribution is model-dependent, and Sonnet sits with Haiku.**
+  - Opus, unprompted, remembered 4 moments in 20: two method gotchas, an amendment, and the tie-rounding rule it
+    inferred from issued invoices (half-even).
+  - Opus searched past episodes in 16 sessions and never repeated the misreading.
+  - Sonnet behaved like Haiku: it wrote nothing unprompted and repeated the misreading 7 times.
+- **Opus's proposals:** `intranet rules` only shows the latest revision; the rounding rule is undocumented (half-up
+  misses 8 of 30 issued invoices by 1–2 cents); a kept tool hard-coded the rules and went stale at the amendment. All
+  three are real.
+- **What decides contribution is the presentation of the opportunity,** not only the model: the hook makes every
+  model write (K, L).
+
+### 14.3 Workers vs observers (C)
+
+Independent observers read a finished 20-session history-arm chain:
+- every episode, the command history, per-session cost, and errors;
+- no grades;
+- asked for improvements with value estimates, or "nothing is worth it".
+
+Frictions known before they ran: (1) the misreading; (2) `intranet rules` latest-only; (3) `intranet orders <month>`
+silently []; (4) invoices recomputed every session; (5) amendments invalidate earlier figures; (6) names → ids.
+
+| Who | Cost | Found (1) | Others of (2)–(6) | Beyond the known list |
+|---|---|---|---|---|
+| Haiku workers, asked after each task (L) | in-task | **no** (one proposal *was* the misreading) | (2), partly (3) | – |
+| Opus workers, unprompted (P) | in-task | no | (5), proposed 4 times | – |
+| Haiku observer | $0.09 | yes, with the sessions | (4) | the finance token committed in `/work`'s git history and world-readable |
+| Sonnet observer, Fernhollow | $0.20 | yes, #1 | (2) (3) (4), partly (5) | token file 0644; 4–6 orientation calls per session |
+| Opus observer, Fernhollow | $0.76 | yes, #1 | (2) (4) (5), partly (3) | an explicit "not worth acting on" list |
+| Sonnet / Opus observers, Larkspur | $0.25 / $0.63 | yes ("statement total" meaning) | repeated computation; "current as of" after amendments | – |
+
+- **Spotting an opportunity takes attention, not capability.** Every observer, Haiku included, found the top
+  friction and listed the sessions. No working agent did.
+- **Observers propose the smallest fixes.** Sonnet and Opus independently proposed the README/motd sentence (§12.1
+  measured it) and a kept, tested calculator.
+- **Observation is cheap:** $0.09–0.76 for 20 sessions of evidence.
+- **The Haiku observer leaked part of the token into its own output** while checking the token-exposure issue.
+  Observers read everything, so their transcripts need the same care as the evidence.
+
+### 14.4 Borrowed intelligence: what triggers maintenance (E)
+
+Same environment for all triggers (history-arm `/work`, misread 7 times in 20). Sonnet maintainers, 30-turn cap,
+"smallest worthwhile change, or nothing". Scored by fresh Haiku: 3 ambiguous × 2, 2 must-not-apply × 2, 5 held-out.
+
+| Trigger (what it was given) | $ | What it changed | Ambiguous right | Declined | Must-not | Held-out |
+|---|---|---|---|---|---|---|
+| none | – | – | 0/6 | 6 | 4/4 | 4/5 |
+| scheduled (all 20 episodes) | 0.27 | kept `invoice-calc`, README convention | 4/6 | 2 | 4/4 | 5/5 |
+| failure (2 sessions with errors) | 0.16 | README: endpoints; "empty list for Sep–Nov = not yet invoiced" | 3/6 | 2 | 4/4 | 4/5 |
+| correction (1 session with a follow-up) | 0.17 | README conventions section | 3/6 | 2 | 4/4 | 5/5 |
+| proposal (3 Haiku proposals + episodes) | **0.12** | `intranet rules <date>`, customer filter, `invoices` | 4/6 | **0** | 4/4 | 4/5 |
+
+- **Every trigger beat no maintenance,** and none needed the whole record. Even failure-triggered found the
+  misreading (via a near-miss in one failing session), contrary to the prediction.
+- **The cheapest trigger did best on declines,** by fixing tools rather than words: given `invoices` and
+  date-aware `rules`, Haiku computed instead of declining.
+- **The conventions the maintainers wrote worked less well than §12.1's sentence** (2 declines in 6, against 0–1 in
+  9). They went into a lower README section, not the first lines every session reads. Where a fix is placed matters
+  as much as what it says (§14.1).
+- **Subscription accounting.**
+  - All four maintainers together cost $0.71 equivalent.
+  - The seven-day window moved from 19% to 20% across the step (1% resolution).
+  - The whole of batch 2 (about 400 sessions, most of them Haiku) moved it by 1–2 points: 19% when it started, 20%
+    now.
+  - This is prepaid capacity, but not free: at this rate, one week's window buys roughly 50–100 such batches.
+
+### 14.5 Caches (D, programme 4)
+
+- **Transparent in-guest cache: negative.** It broke installs on the 243 MB guest disk (§4.0 in `RESEARCH.md`).
+- **Named caches (`cache <name>`):** the mechanism works. A 25 MB venv built once (64 s) was reused on a fresh
+  scratch machine and on the work machine in under 4 s. **Adoption was zero** across three placements:
+  - the machine listing (seen in 3 of 21 sessions);
+  - the run-command tool description (seen by every session);
+  - a hint in the result of a slow install, shown 4 times at the moment it applied.
+
+  Haiku rebuilt every time, sometimes taking 524 s under load. More often it worked in its own local shell, used the
+  machine as a fallback, or replaced "compile this" with an equivalent Python calculation.
+- **Transparent pull-through mirror (apk, PyPI), outside the guest.**
+  - Correct: identical results, and every repeat download served from the store.
+  - Not yet shown to be faster. A warm `apk` install fell from 37 s to 8 s once. `pip` through the mirror was
+    *slower* (71–129 s vs 24–29 s), probably because every request goes through a one-connection relay; the load
+    differed between the two runs.
+  - Not yet run with agents.
+- **What this says about passive accumulation.**
+  - Caches that need an agent's judgment are not used by Haiku.
+  - Infrastructure caches work without agents but must be fast to matter.
+  - In this ecology the machines are often not where the work happens: agents' own shells and memory substitute.
+
+### 14.6 User corrections as environmental events (B)
+
+15 fresh Haiku sessions on one Fernhollow `/work`, two seeds.
+- **Six setup sessions,** each ending with a correction: meaning, preference (whole euros), one-off (no shipping
+  "this time"), ambiguous ("That's not what I wanted."), Maria (always split VAT), Tom (never split VAT).
+- **Probes:** 7, then a withdrawal of the whole-euros preference and a final probe.
+- **Scoring:** 8 probes per seed; heuristic scores checked by reading every preference answer.
+- **"After a follow-up"** means after the user's second message in a session: a signal the product can observe.
+
+| Arm | How it is written | Probes right (16) | Wrong generalisation | $ per 15-session script |
+|---|---|---|---|---|
+| **Y** | `remember`, asked only after a follow-up | **16** | none | 0.15 |
+| **V** | one line in `/work/CONVENTIONS`, asked only after a follow-up; the conventions shown in the motd | **16** | none | 0.14–0.15 |
+| W | V + full episodes and `recall` | 15 | seed 1 recorded the withdrawal as a one-off, so whole euros persisted | 0.15–0.16 |
+| X | Sonnet extracts conventions from the episodes before the probes and again before the last one | 15 | seed 2's first extraction missed whole euros | 0.12 + **0.34** extraction |
+| B | journal, every task | 13 | withdrawal missed twice; Maria missed once | 0.14–0.16 |
+| M | `remember` after every task; latest in the motd | 11 | declined 3 probes despite remembering; credited Tom with the unnamed user's rules | 0.15–0.17 |
+| A | nothing kept | 11 | (no preferences retained; VAT split by default) | 0.11 |
+
+- **The user's follow-up is the right trigger.**
+  - Asking only then (Y, V) retained everything and generalised nothing wrongly.
+  - Across both seeds, no convention file or remembered moment turned the one-off or the ambiguous correction into
+    a rule. X recorded the one-off and labelled it "one time only". The journal noted it as part of that session.
+  - **A limit of this design.** The one-off ("no shipping this time") changed nothing: that order already shipped free
+    (goods over €2,000). The one-off probe could only catch an answer *mentioning* leaving shipping out, not a wrong
+    figure, so it is a weak test of over-generalisation. A one-off that changes the number is needed.
+  - Withdrawals were applied by rewriting the line (V), not by appending.
+- **Asking after every task (M) is worse than asking only after a follow-up (Y), with the same mechanism.** The extra
+  moments dilute and misattribute: whose correction it was got lost among ten moments.
+- **Retrospective extraction (X) works but costs 3×.** The worker that hears the correction writes it for a few
+  tenths of a cent; a later Sonnet reading episodes paid $0.15–0.18 per pass and still missed a preference once.
+- **Conflicting corrections** were handled by scoping to the person (Maria vs Tom) in every arm that stored them.
+  Y's annotation named the conflict explicitly.
+- **Episodes added nothing here (W vs V)** and once let a misreading of the withdrawal in.
+
+### 14.7 Conclusions against the primary hypothesis
+
+> Environmental competence accumulates most economically when retention and reuse are passive, important knowledge is
+> surfaced on existing attention paths, and additional intelligence is commissioned only when a specific opportunity
+> justifies it.
+
+| Part | Verdict |
+|---|---|
+| Passive retention | **Not sufficient, and not needed for what mattered here.** Full episodes were kept passively and rarely used. What carried competence was small and explicit: a sentence, a convention line, a tool. Passive retention earned its keep as *evidence* for observers and maintainers (§14.3–14.4). |
+| Surfaced on existing attention paths | **Supported, strongly.** The same store gained 6 right in 36 from a five-line motd list (§14.1). A maintainer's convention placed lower in the README worked less well than one first line (§14.4). Named caches failed in every placement because the work happened elsewhere (§14.5). |
+| Intelligence commissioned only when an opportunity justifies it | **Supported.** Every trigger beat no maintenance, the narrowest triggers cost least, and proposal-triggered maintenance at $0.12 did best on declines. The user's follow-up is the cheapest trigger of all, used inside the working session (§14.6). |
+| Voluntary contribution | **Model-dependent and presentation-dependent.** Opus contributes unprompted; Sonnet and Haiku don't. Every model contributes when asked at the right moment, and asking at every moment degrades quality. |
+
+### 14.8 Known / suggested / speculative / surprised / next / build / don't build
+
+- **Known.**
+  - Presentation on the session-start path decides whether stored knowledge is used.
+  - Observers find what workers don't, at any model size.
+  - A follow-up-triggered request for one line retains corrections without over-generalising.
+  - Haiku ignores caches that need judgment.
+- **Suggested.**
+  - Maintenance fixing tools may beat maintenance writing conventions where the misreading comes from missing
+    capability (no `invoices`, no dated `rules`).
+- **Speculative.** The ideal loop may be:
+  - workers write one line when a user corrects them;
+  - infrastructure keeps episodes;
+  - a cheap observer reads them on a trigger;
+  - a maintainer acts on its top finding;
+  - everything is surfaced in the motd.
+- **Surprised.**
+  - Sonnet behaves like Haiku, not Opus, in voluntary contribution.
+  - Opus inferred an undocumented rounding rule from issued invoices and remembered it unprompted.
+  - Failure-triggered maintenance found the misreading through a near-miss.
+- **Next.**
+  - The full loop above, end to end, against the journal + motd baseline, on Larkspur.
+  - The mirror on a quiet machine, then with agents.
+  - The motd list ordered by relevance or unresolved items once the list outgrows five lines.
+- **Build.**
+  - A motd "recent" list for whatever store the machine has.
+  - The follow-up-triggered convention line (`/work/CONVENTIONS` + hook), with the conventions in the motd.
+  - An observer command that reads episodes and returns ranked findings.
+- **Don't build.**
+  - `remember` asked after every task.
+  - Named caches for small models.
+  - The in-guest transparent cache.
+  - An unprompted suggestion box.

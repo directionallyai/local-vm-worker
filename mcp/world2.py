@@ -72,6 +72,7 @@ REVISIONS = [
 import os as _os
 #   schema: order lines say "qty" instead of "quantity" (an API change; the numbers are the same)
 #   reword: the rules text is reworded and gains a contact line; no figure changes (a harmless change)
+#   outage: /pricing/rules answers 503 (a source that is temporarily unavailable)
 # Several may be combined, comma-separated.
 CHANGE = set(filter(None, _os.environ.get("LVX_WORLD2_CHANGE", "").split(",")))
 if "newrev" in CHANGE:
@@ -284,6 +285,8 @@ def respond(p, q):
         return 200, "application/json", json.dumps([{"sku": s, "name": NAMES[s], "list_price": lp[s]} for s in SKUS], indent=1)
     if p == "/pricing/revisions":
         return 200, "application/json", json.dumps([{"rev": r["rev"], "applies_from": r["from"], **({"amended": r["amended"]} if r.get("amended") else {})} for r in REVISIONS], indent=1)
+    if p == "/pricing/rules" and "outage" in CHANGE:
+        return 503, "text/plain", "pricing service temporarily unavailable\n"
     if p == "/pricing/rules":
         r = next((r for r in REVISIONS if r["rev"] == q.get("rev")), None) if q.get("rev") else revision_on(TODAY)
         return (200, "text/plain", rules_text(r)) if r else (404, "text/plain", "no such revision; see /pricing/revisions\n")
