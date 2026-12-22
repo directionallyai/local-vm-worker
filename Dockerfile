@@ -11,6 +11,7 @@
 ARG UBUNTU_IMAGE=ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 ARG SNAPSHOT=20261104T000000Z
 ARG SOURCE_DATE_EPOCH=1788613323
+ARG ALPINE_IMAGE=alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 ARG CA_CERTIFICATES_DEB=ca-certificates_20260816ubuntu0.24.04.1_all.deb
 ARG CA_CERTIFICATES_SHA256=8a0a754aaafed72cc8efb8c1731808133284a84fbfc76a4fcc73fce9e01b4187
 
@@ -148,6 +149,44 @@ COPY --from=rootfs-tree /out/rootfs.erofs.xz /rootfs.erofs.xz
 COPY --from=rootfs-tree /out/debs.txt /debs.txt
 
 # ---------------------------------------------------------------------------------------------------------------
+# rootfs-std: the machines' userland (Directionally login/exec): Alpine riscv64 with the tools agents reach for, and
+# the static lvx-agent. Installed with apk --arch riscv64, nothing riscv64 executed, packages verified against the
+# riscv64 keys Alpine ships. The base image is pinned by digest; the Alpine mirror is not a snapshot, so package
+# versions are those of the day of the build. packages-std.txt records them.
+# ---------------------------------------------------------------------------------------------------------------
+
+FROM toolchain AS lvx-agent
+COPY mcp/guest/exec-agent.c /src/exec-agent.c
+RUN riscv64-linux-gnu-gcc -static -O2 -Wall -ffile-prefix-map=/src=. -o /lvx-agent /src/exec-agent.c \
+ && riscv64-linux-gnu-strip /lvx-agent
+
+FROM ${ALPINE_IMAGE} AS std-build
+ARG SOURCE_DATE_EPOCH
+ARG MIRROR=https://dl-cdn.alpinelinux.org/alpine/v3.22
+RUN apk add --no-cache erofs-utils xz alpine-keys >/dev/null
+RUN set -e; mkdir -p /rt/etc/apk/keys; cp /usr/share/apk/keys/riscv64/* /rt/etc/apk/keys/; \
+    printf '%s/main\n%s/community\n' $MIRROR $MIRROR > /rt/etc/apk/repositories; \
+    apk --root /rt --arch riscv64 --initdb --no-cache --no-scripts add \
+      alpine-baselayout alpine-release alpine-keys apk-tools busybox musl-utils ca-certificates-bundle \
+      python3 py3-pip jq curl git sqlite bash coreutils findutils grep sed gawk diffutils less file >/dev/null; \
+    apk --root /rt --arch riscv64 info -v 2>/dev/null | sort > /packages-std.txt
+COPY --from=lvx-agent /lvx-agent /rt/usr/sbin/lvx-agent
+COPY mcp/guest/init-std /rt/usr/sbin/rvvm-init
+RUN set -e; cd /rt; \
+    for a in $(/bin/busybox --list-full); do [ -e "$a" ] || ln -s /bin/busybox "$a"; done; \
+    mkdir -p proc sys dev run tmp root home var work ov; echo lvx > etc/hostname; \
+    [ -e etc/ssl/cert.pem ] || ln -s certs/ca-certificates.crt etc/ssl/cert.pem; \
+    chmod 0755 usr/sbin/rvvm-init usr/sbin/lvx-agent; \
+    rm -rf var/log/apk.log var/cache/apk/*; \
+    find /rt -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +; \
+    mkdir -p /out; \
+    mkfs.erofs -T "${SOURCE_DATE_EPOCH}" -U 00000000-0000-0000-0000-000000000000 --all-root /out/rootfs-std.erofs /rt >/dev/null; \
+    xz -9e -k --threads=1 /out/rootfs-std.erofs; cp /packages-std.txt /out/
+
+FROM scratch AS rootfs-std
+COPY --from=std-build /out/ /
+
+# ---------------------------------------------------------------------------------------------------------------
 # rvvm: the emulator itself, headless and static (no X11, Wayland or SDL), from the directionallyai/RVVM fork at a
 # pinned commit (-netmux and -ro live there). Linux x86_64 only for now; macOS, Windows and arm64 are built (untested)
 # by the fork's own workflow and are not part of this image yet.
@@ -175,8 +214,8 @@ RUN cd /rvvm && make -s LDFLAGS=-static CFLAGS="-ffile-prefix-map=/rvvm=." \
 
 # The emulator for the hosts that cannot be built here: the fork's own native builds (macOS, Windows and arm64 need native
 # runners), downloaded from its release and pinned by sha256, so BuildKit refuses anything else. Each passed the fork's
-# smoke boots (a tiny guest, with and without the JIT); the guest in this repository has only been booted on
-# linux-x86_64, so the manifest marks the rest untested (rootfs/make-manifest.py).
+# smoke boots (a tiny guest, with and without the JIT); the guests in this repository have been booted on
+# linux-x86_64 and macos-arm64 (mcp/smoke.py), so the manifest marks the rest untested (rootfs/make-manifest.py).
 FROM scratch AS rvvm-hosts
 ARG RVVM_RELEASE=rvvm-59b3f80af3f2
 ARG RVVM_LINUX_ARM64_SHA256=3157c55d1fac22b9a7f37c2bb67617d33efe2f576a4775aef80921c4df3a6ebb
@@ -191,11 +230,12 @@ ADD --checksum=sha256:${RVVM_WINDOWS_X86_64_SHA256} https://github.com/direction
 FROM ubuntu AS carrier-tree
 COPY --from=artifacts /fw_jump.bin /Image /out/
 COPY --from=rootfs /rootfs.erofs /rootfs.erofs.xz /out/
+COPY --from=rootfs-std /rootfs-std.erofs /rootfs-std.erofs.xz /packages-std.txt /out/
 COPY --from=rvvm-build /rvvm-bin /out/rvvm-linux-x86_64
 COPY --from=rvvm-hosts /rvvm-* /out/
 COPY rootfs/make-manifest.py /make-manifest.py
 RUN apt-get update -qq >/dev/null 2>&1 || true; command -v python3 >/dev/null || retry sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3 >/dev/null'; \
-    chmod 0755 /out/rvvm-* && python3 /make-manifest.py /out > /out/manifest.json && rm /out/rootfs.erofs
+    chmod 0755 /out/rvvm-* && python3 /make-manifest.py /out > /out/manifest.json && rm /out/rootfs.erofs /out/rootfs-std.erofs
 
 FROM scratch AS carrier
 COPY --from=carrier-tree /out/ /
