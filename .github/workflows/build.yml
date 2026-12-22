@@ -8,7 +8,7 @@ name: Build local VM image
 on:
   push:
     branches: [main]
-    paths: ['Dockerfile', 'kernel/**', 'guest/**', 'local/**', 'rootfs/**', '.github/workflows/build.yml']
+    paths: ['Dockerfile', 'kernel/**', 'guest/**', 'mcp/guest/**', 'local/**', 'rootfs/**', '.github/workflows/build.yml']
   workflow_dispatch: {}
 
 env:
@@ -32,6 +32,9 @@ jobs:
           docker buildx build --target rootfs --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
             --output type=local,dest=rootfs1,rewrite-timestamp=true .
           (cd rootfs1 && sha256sum rootfs.erofs rootfs.erofs.xz | tee -a ../SHA256SUMS.1)
+          docker buildx build --target rootfs-std --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+            --output type=local,dest=std1,rewrite-timestamp=true .
+          (cd std1 && sha256sum rootfs-std.erofs rootfs-std.erofs.xz packages-std.txt | tee -a ../SHA256SUMS.1)
 
       - name: Build (second, no cache) and compare
         run: |
@@ -41,6 +44,9 @@ jobs:
           docker buildx build --no-cache --target rootfs --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
             --output type=local,dest=rootfs2,rewrite-timestamp=true .
           (cd rootfs2 && sha256sum rootfs.erofs rootfs.erofs.xz >> ../SHA256SUMS.2)
+          docker buildx build --no-cache --target rootfs-std --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+            --output type=local,dest=std2,rewrite-timestamp=true .
+          (cd std2 && sha256sum rootfs-std.erofs rootfs-std.erofs.xz packages-std.txt >> ../SHA256SUMS.2)
           if ! diff SHA256SUMS.1 SHA256SUMS.2; then
             echo "::error::two builds from the same inputs differ: the build is not reproducible"; exit 1
           fi
@@ -70,7 +76,7 @@ jobs:
             echo "::error::two carrier builds from the same inputs differ"; exit 1
           fi
           # The guest files in the carrier are the ones compared above.
-          for f in fw_jump.bin Image rootfs.erofs.xz; do
+          for f in fw_jump.bin Image rootfs.erofs.xz rootfs-std.erofs.xz; do
             want=$(grep " $f\$" SHA256SUMS.1 | cut -d' ' -f1); got=$(grep " $f\$" SHA256SUMS.carrier.1 | cut -d' ' -f1)
             test -n "$want" && test "$want" = "$got" || { echo "::error::$f in the carrier is not the one built above"; exit 1; }
           done

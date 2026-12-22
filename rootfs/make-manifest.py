@@ -23,7 +23,7 @@ def digest(path):
 
 root = sys.argv[1]
 files = {}
-TESTED = {"linux-x86_64"}
+TESTED = {"linux-x86_64", "macos-arm64"}
 hosts = {}
 for entry in sorted(os.listdir(root)):
     if entry.startswith("rvvm-"):
@@ -35,13 +35,14 @@ if not hosts:
 for name in ("fw_jump.bin", "Image"):
     p = os.path.join(root, name)
     files[name] = {"sha256": digest(p), "size": os.path.getsize(p)}
-xz, raw = os.path.join(root, "rootfs.erofs.xz"), os.path.join(root, "rootfs.erofs")
-files["rootfs.erofs"] = {
-    "file": "rootfs.erofs.xz",
-    "sha256": digest(xz),
-    "size": os.path.getsize(xz),
-    "compression": "xz",
-    "sha256_out": digest(raw),
-    "size_out": os.path.getsize(raw),
-}
+for name in ("rootfs.erofs", "rootfs-std.erofs"):
+    xz, raw = os.path.join(root, name + ".xz"), os.path.join(root, name)
+    files[name] = {
+        "file": name + ".xz",
+        "sha256": digest(xz),
+        "size": os.path.getsize(xz),
+        "compression": "xz",
+        "sha256_out": digest(raw),
+        "size_out": os.path.getsize(raw),
+    }
 print(json.dumps({"version": 2, "files": files, "rvvm": hosts}, sort_keys=True, separators=(",", ":")))

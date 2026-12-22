@@ -65,10 +65,10 @@ keep working; never seed over existing state.
 
 ## 4. Authority, network and files
 
-- **Network.** Both machines: public internet; **host loopback, private and link-local addresses refused**
-  (`EgressPolicy(allow={ANY: {ANY}}, allow_private=False)`). This differs from the prototype and from backend
-  `local_vm` use today (`allow_private=True`), where a guest, `scratch` included, can reach services on the host's
-  network. Needs approval.
+- **Network.** Both machines: full egress, public internet **and** host loopback, private and link-local addresses
+  (`EgressPolicy(allow={ANY: {ANY}}, allow_private=True)`). Decided by the owner (Carsten, 22 Dec 2026) for this
+  round; the earlier proposal to refuse host and LAN addresses is withdrawn. A guest, `scratch` included, can
+  therefore reach services on the host's network, and the tool text must not claim network isolation.
 - **File exchange.** Only bytes passed through `exec`: in via `stdin`, out via `stdout`; binary as base64. No host
   mount, no host path arguments. What may be read from the host is decided by the client's own permissions.
 - **Credentials.** None in the default install. Anything on `work` is readable by every command on `work`.
@@ -181,7 +181,7 @@ wiring check, not a routing rate.
 
 ### Gaps the probe reproduces
 
-1. Guests, `scratch` included, reach services on the host's network address (default egress).
+1. Guests, `scratch` included, reach services on the host's network address (default egress). Accepted for this round.
 2. Two server processes on one state directory silently lose the first one's committed file.
 3. A corrupt `work.tar` stops the whole server at startup with no message to the client. The file is left intact.
 4. `timeout_seconds` below the minimum is accepted.
