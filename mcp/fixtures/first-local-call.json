@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "event": "local_first_call",
+  "idempotency_key": "test-account-1",
+  "account_id": "test-account-1",
+  "client": {"name": "claude-code", "version": "2.1.355"},
+  "machine": "work",
+  "exit_code": 0,
+  "at": "2027-01-04T09:00:00Z"
+}

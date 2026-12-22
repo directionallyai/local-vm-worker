@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "examples": [
+    {"state": "pending", "trial_started_at": null, "trial_ends_at": null, "capabilities": {"updates": false, "pattern_search": false, "pattern_acquisition": false}},
+    {"state": "trial", "trial_started_at": "2027-01-04T09:00:00Z", "trial_ends_at": "2027-01-18T09:00:00Z", "capabilities": {"updates": true, "pattern_search": true, "pattern_acquisition": true}},
+    {"state": "paid", "trial_started_at": "2027-01-04T09:00:00Z", "trial_ends_at": "2027-01-18T09:00:00Z", "capabilities": {"updates": true, "pattern_search": true, "pattern_acquisition": true}},
+    {"state": "free", "trial_started_at": "2027-01-04T09:00:00Z", "trial_ends_at": "2027-01-18T09:00:00Z", "capabilities": {"updates": false, "pattern_search": false, "pattern_acquisition": false}},
+    {"state": "unknown", "trial_started_at": null, "trial_ends_at": null, "capabilities": null}
+  ]
+}

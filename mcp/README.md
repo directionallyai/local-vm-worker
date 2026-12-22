@@ -1,11 +1,13 @@
 # lvx: MCP server for local RVVM machines (prototype, DEV, UNATTESTED)
 
 A stdio MCP server (Python, stdlib only) that boots riscv64 guests under RVVM and runs commands in them.
+The proposed pilot interface is [PILOT-CONTRACT.md](PILOT-CONTRACT.md); this server is wider than that.
 None of the worker / Python runtime is involved: the guest is busybox plus `lvx-agent` (static C, `guest/exec-agent.c`).
 
 ```
 ./fetch-vm.sh            # rvvm + fw_jump.bin + Image from the vm-1ec4b2b2bbe7 release, rootfs.erofs built with Docker
-python3 -I smoke.py      # end-to-end check
+python3 -I smoke.py      # probe against the pilot contract (PASS / GAP / FAIL)
+python3 -I route.py      # does Claude Code use the machines only when needed (spends inference)
 python3 install.py        # registers the server with Claude Code and adds its Stop hook (--uninstall removes both)
 ```
 
