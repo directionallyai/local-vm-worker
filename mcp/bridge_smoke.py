@@ -188,6 +188,21 @@ def pilot():
 
         r = bridge.sh("sleep 30", timeout_seconds=2)
         check("timeout kills the command and says so", r.get("timed_out") is True and r.get("seconds", 99) < 10, r)
+        r = bridge.sh("sh -c 'sleep 600 & echo $! > /tmp/bg.pid; sleep 600'", timeout_seconds=2)
+        pid = bridge.sh("cat /tmp/bg.pid").get("stdout", "").strip()
+        alive = bridge.sh(f"kill -0 {pid} 2>/dev/null && echo alive || echo gone").get("stdout", "").strip()
+        check("a timed-out command's child processes are killed too, and the machine stays usable",
+              r.get("timed_out") is True and pid.isdigit() and alive == "gone", (r.get("timed_out"), pid, alive))
+        marker = os.path.join(TMP, "host-only-marker.txt")
+        with open(marker, "w") as handle:
+            handle.write("host secret")
+        r = bridge.sh(f"cat {marker} 2>&1; ls /home /mnt /host 2>&1; mount | grep -ci -e 9p -e virtiofs -e fuse")
+        out = r.get("stdout", "")
+        check("host files are not visible in the guest: no host mount, no host path, empty /home",
+              "host secret" not in out and "No such file" in out and out.strip().endswith("0"), out[:300])
+        bridge.sh("echo w > /tmp/work-only")
+        r = bridge.sh("cat /tmp/work-only 2>/dev/null || echo absent", "scratch")
+        check("scratch cannot see work's processes or /tmp (no cross-machine access)", r.get("stdout") == "absent\n", r)
         error, text, _ = bridge.tool("exec", {"machine": "work", "command": "head -c 300000 /dev/zero | tr '\\0' x; "
                                               "head -c 300000 /dev/zero | tr '\\0' y >&2; exit 7"})
         r = json.loads(text)
