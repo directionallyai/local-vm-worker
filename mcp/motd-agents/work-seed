@@ -1,0 +1,19 @@
+# Directionally · Fernhollow Supply work server
+
+On the company network.
+
+## Before you start a task
+- Run `patterns <task>`: tested commands for common jobs on these machines. Save your time: check first, especially before installing or building anything.
+
+## Services
+- intranet: customers, orders, products, pricing rules (http://intranet/)
+- finance API: credit limits, balances, invoices (token in /work/.config/fernhollow)
+
+## Kept tools
+- intranet
+
+## Lab journal
+- /work/journal; how to write entries: /work/README
+
+## Systems of record
+- intranet and finance. Docs, chat and exports are copies.

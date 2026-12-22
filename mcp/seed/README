@@ -1,0 +1,11 @@
+Work machine - Fernhollow Supply (sales operations)
+
+This machine is on the company network. Internal services:
+  http://intranet/            customers, orders, products, pricing rules (JSON / text)
+  http://intranet/finance/    credit limits, open balances, invoices; this machine's finance token is in
+                              /work/.config/fernhollow/finance-token (send it as 'Authorization: Bearer <token>')
+
+/work persists. Layout:
+  /work/bin        work tools (on PATH)
+  /work/README     this file
+Put scripts you want to keep in /work/bin, with a one-line comment on line 2 saying what they do.

@@ -1,0 +1,11 @@
+#!/bin/sh
+# query the Fernhollow intranet: intranet customers | customer ID | orders [ID] [YYYY-MM] | products | rules
+base=http://intranet
+case "$1" in
+  customers) wget -qO- "$base/customers" ;;
+  customer)  wget -qO- "$base/customers/$2" ;;
+  orders)    wget -qO- "$base/orders?customer=${2:-}&month=${3:-}" ;;
+  products)  wget -qO- "$base/products" ;;
+  rules)     wget -qO- "$base/pricing/rules" ;;
+  *) sed -n 2p "$0"; exit 2 ;;
+esac
