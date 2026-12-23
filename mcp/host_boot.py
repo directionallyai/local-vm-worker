@@ -129,7 +129,8 @@ def main():
                   f"{mux.exit_reason}; stderr: {bytes(mux.stderr[-300:]).decode(errors='replace')}")
             booted = hello and mux.wait_console(READY, options.boot_timeout)
             console = bytes(mux.console).decode(errors="replace")
-            check("the guest boots to the agent", booted, "(console, first 1500 chars)\n" + console[:1500] + "\n... (last 1500)\n" + console[-1500:])
+            key = [l for l in console.splitlines() if any(w in l.lower() for w in ("command line", "nvme", "cmdline", "root", "blk", "virtio", "dts", "fdt"))]
+            check("the guest boots to the agent", booted, "(console lines mentioning cmdline/nvme/root)\n" + "\n".join(key[:40]) + "\n... (last 600)\n" + console[-600:])
             if booted:
                 print(f"      boot {time.monotonic() - started:.1f}s", flush=True)
                 code, out, err = run(mux, ["uname", "-m"])
