@@ -91,3 +91,38 @@ jobs:
           path: carrier1/
           retention-days: 30
           if-no-files-found: error
+
+  # The build above is on linux-x86_64 only. The emulator for every other host is the fork's native build (pinned in the
+  # Dockerfile). This boots the built image on a real runner of each host with that host's own emulator, over -netmux, the
+  # way the bridge does (mcp/host_boot.py). A host is `tested` in the manifest (rootfs/make-manifest.py) only if this job
+  # passed on it for the image being released.
+  boot:
+    needs: build
+    name: boot on ${{ matrix.host }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.allow-failure || false }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: linux-x86_64, runner: ubuntu-24.04}
+          - {host: linux-arm64, runner: ubuntu-24.04-arm}
+          - {host: macos-arm64, runner: macos-14}
+          - {host: macos-x86_64, runner: macos-15-intel}
+          # Never booted by anyone yet; a failure here is reported but does not turn the workflow red.
+          - {host: windows-x86_64, runner: windows-2022, allow-failure: true}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: local-vm-carrier
+          path: carrier
+      - name: Boot the image with this host's emulator
+        shell: bash
+        run: python -I mcp/host_boot.py carrier --host "${{ matrix.host }}"
