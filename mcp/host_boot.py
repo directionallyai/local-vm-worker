@@ -117,7 +117,7 @@ def main():
             shutil.copyfileobj(src, dst, 1 << 20)
         spec = manifest["files"]["rootfs-std.erofs"]
         check("unpacked root filesystem matches the manifest", sha256(rootfs) == spec["sha256_out"])
-        cmdline = (f"console=ttyS0 earlycon=sbi root=/dev/nvme0n1 rootfstype=erofs ro init=/usr/sbin/rvvm-init "
+        cmdline = (f"console=ttyS0 earlycon=sbi root=/dev/nvme0n1 rootfstype=erofs rootwait ro init=/usr/sbin/rvvm-init "
                    f"now={int(time.time())} loglevel=4")
         argv = [rvvm, sources["fw_jump.bin"], "-k", sources["Image"], "-i", rootfs, "-m", "512M", "-ro", "-s", "2",
                 "-nogui", "-netmux", "-cmdline", cmdline]

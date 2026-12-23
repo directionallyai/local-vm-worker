@@ -110,7 +110,7 @@ jobs:
         include:
           - {host: linux-x86_64, runner: ubuntu-24.04}
           - {host: linux-arm64, runner: ubuntu-24.04-arm}
-          - {host: macos-arm64, runner: macos-14}
+          - {host: macos-arm64, runner: macos-latest}
           - {host: macos-x86_64, runner: macos-15-intel}
           # Never booted by anyone yet; a failure here is reported but does not turn the workflow red.
           - {host: windows-x86_64, runner: windows-2022, allow-failure: true}
