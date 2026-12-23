@@ -90,7 +90,7 @@ def main():
     failures = []
 
     def check(label, ok, seen=""):
-        print(f"{'PASS' if ok else 'FAIL'}  {label}" + ("" if ok else f"\n      -> {str(seen)[:400]}"), flush=True)
+        print(f"{'PASS' if ok else 'FAIL'}  {label}" + ("" if ok else f"\n      -> {str(seen)[:4000]}"), flush=True)
         if not ok:
             failures.append(label)
         return ok
@@ -128,7 +128,8 @@ def main():
             check("the emulator starts and speaks -netmux", hello,
                   f"{mux.exit_reason}; stderr: {bytes(mux.stderr[-300:]).decode(errors='replace')}")
             booted = hello and mux.wait_console(READY, options.boot_timeout)
-            check("the guest boots to the agent", booted, bytes(mux.console[-800:]).decode(errors="replace"))
+            console = bytes(mux.console).decode(errors="replace")
+            check("the guest boots to the agent", booted, "(console, first 1500 chars)\n" + console[:1500] + "\n... (last 1500)\n" + console[-1500:])
             if booted:
                 print(f"      boot {time.monotonic() - started:.1f}s", flush=True)
                 code, out, err = run(mux, ["uname", "-m"])

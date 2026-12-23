@@ -1,0 +1,45 @@
+name: Boot a built image on every host
+
+# Runs only the `boot` matrix of build.yml against the carrier artifact of an earlier build run, so a host can be retried or
+# the probe changed without rebuilding the image (about 50 minutes). Usage: Actions > this workflow > Run workflow, with
+# the run id of a successful "Build local VM image" run (its `local-vm-carrier` artifact is kept 30 days).
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of a successful Build local VM image run"
+        required: true
+
+jobs:
+  boot:
+    name: boot on ${{ matrix.host }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.allow-failure || false }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: linux-x86_64, runner: ubuntu-24.04}
+          - {host: linux-arm64, runner: ubuntu-24.04-arm}
+          - {host: macos-arm64, runner: macos-14}
+          - {host: macos-x86_64, runner: macos-15-intel}
+          - {host: windows-x86_64, runner: windows-2022, allow-failure: true}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: local-vm-carrier
+          path: carrier
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Boot the image with this host's emulator
+        shell: bash
+        run: python -I mcp/host_boot.py carrier --host "${{ matrix.host }}"
